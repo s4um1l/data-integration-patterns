@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ch11: Synthesis — Choosing Your Patterns</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'SF Mono', 'Fira Code', monospace; background: #0a0a0f; color: #e0e0e0; min-height: 100vh; padding: 1.5rem; }
+  h1 { text-align: center; color: #a29bfe; margin-bottom: 0.25rem; font-size: 1.3rem; }
+  .subtitle { text-align: center; color: #888; margin-bottom: 1.5rem; font-size: 0.8rem; }
+
+  .main-layout { display: grid; grid-template-columns: 340px 1fr; gap: 1.5rem; max-width: 1200px; margin: 0 auto; }
+
+  /* Left panel — controls */
+  .panel { background: #111122; border: 1px solid #222; border-radius: 8px; padding: 1rem; }
+  .panel-title { font-size: 0.85rem; color: #a29bfe; font-weight: bold; margin-bottom: 0.75rem; padding-bottom: 0.4rem; border-bottom: 1px solid #222; }
+
+  .control-group { margin-bottom: 1rem; }
+  .control-group label { display: block; font-size: 0.7rem; color: #888; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.3rem; }
+  .control-group .val-display { float: right; color: #55efc4; font-weight: bold; }
+
+  input[type="range"] { width: 100%; accent-color: #a29bfe; background: transparent; -webkit-appearance: none; height: 6px; border-radius: 3px; outline: none; }
+  input[type="range"]::-webkit-slider-runnable-track { background: #333; height: 6px; border-radius: 3px; }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #a29bfe; cursor: pointer; margin-top: -5px; }
+
+  .toggle-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; }
+  .toggle-row .lbl { font-size: 0.75rem; color: #ccc; }
+  .toggle-sw { position: relative; width: 40px; height: 22px; flex-shrink: 0; }
+  .toggle-sw input { opacity: 0; width: 0; height: 0; }
+  .toggle-sw .slider { position: absolute; inset: 0; background: #333; border-radius: 11px; cursor: pointer; transition: 0.3s; }
+  .toggle-sw .slider::before { content: ''; position: absolute; width: 16px; height: 16px; left: 3px; top: 3px; background: #888; border-radius: 50%; transition: 0.3s; }
+  .toggle-sw input:checked + .slider { background: #55efc4; }
+  .toggle-sw input:checked + .slider::before { transform: translateX(18px); background: #fff; }
+
+  select { width: 100%; background: #1a1a2a; color: #e0e0e0; border: 1px solid #333; border-radius: 4px; padding: 0.4rem; font-family: inherit; font-size: 0.75rem; }
+
+  /* Right panel — results */
+  .result-section { margin-bottom: 1.25rem; }
+  .result-section h3 { font-size: 0.8rem; color: #a29bfe; margin-bottom: 0.5rem; }
+
+  .rec-card { background: #0d0d1a; border: 1px solid #333; border-radius: 6px; padding: 0.75rem; margin-bottom: 0.5rem; transition: all 0.3s; cursor: default; }
+  .rec-card:hover { border-color: #a29bfe; }
+  .rec-card.primary { border-left: 3px solid #55efc4; }
+  .rec-card.complement { border-left: 3px solid #74b9ff; }
+  .rec-card.optional { border-left: 3px solid #666; }
+  .rec-card .rec-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.3rem; }
+  .rec-card .rec-pattern { font-weight: bold; font-size: 0.85rem; }
+  .rec-card .rec-chapter { font-size: 0.7rem; color: #a29bfe; background: #1a1a2e; padding: 0.15rem 0.4rem; border-radius: 3px; }
+  .rec-card .rec-reason { font-size: 0.7rem; color: #999; }
+  .rec-card .rec-badge { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.05em; margin-top: 0.3rem; display: inline-block; padding: 0.1rem 0.4rem; border-radius: 3px; }
+  .rec-card.primary .rec-badge { background: #0d2218; color: #55efc4; }
+  .rec-card.complement .rec-badge { background: #0d1522; color: #74b9ff; }
+  .rec-card.optional .rec-badge { background: #1a1a1a; color: #888; }
+
+  .reasoning-list { list-style: none; padding: 0; }
+  .reasoning-list li { font-size: 0.7rem; color: #aaa; padding: 0.2rem 0; padding-left: 1.2rem; position: relative; }
+  .reasoning-list li::before { content: '->'; position: absolute; left: 0; color: #55efc4; }
+
+  .complexity-bar { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; }
+  .complexity-bar .bar { flex: 1; height: 8px; background: #222; border-radius: 4px; overflow: hidden; }
+  .complexity-bar .fill { height: 100%; border-radius: 4px; transition: width 0.5s, background 0.5s; }
+  .complexity-bar .label { font-size: 0.7rem; color: #888; min-width: 80px; }
+
+  .tools-list { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.5rem; }
+  .tool-tag { font-size: 0.65rem; background: #1a1a2e; color: #a29bfe; padding: 0.2rem 0.5rem; border-radius: 3px; border: 1px solid #333; }
+
+  /* Architecture diagram */
+  .arch-section { max-width: 1200px; margin: 2rem auto 0; }
+  .arch-diagram { background: #0d0d1a; border: 1px solid #222; border-radius: 8px; padding: 1.5rem; position: relative; overflow-x: auto; }
+
+  .arch-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.75rem; max-width: 900px; margin: 0 auto; }
+  .arch-node { background: #111122; border: 2px solid #333; border-radius: 8px; padding: 0.75rem; text-align: center; transition: all 0.4s; cursor: pointer; min-height: 80px; display: flex; flex-direction: column; justify-content: center; }
+  .arch-node:hover { border-color: #a29bfe; transform: translateY(-2px); box-shadow: 0 4px 12px rgba(162, 155, 254, 0.15); }
+  .arch-node.highlighted { border-color: #55efc4; box-shadow: 0 0 15px rgba(85, 239, 196, 0.2); background: #0d1a15; }
+  .arch-node .node-name { font-size: 0.75rem; font-weight: bold; margin-bottom: 0.2rem; }
+  .arch-node .node-chapter { font-size: 0.6rem; color: #a29bfe; }
+  .arch-node .node-desc { font-size: 0.55rem; color: #666; margin-top: 0.2rem; }
+
+  .arch-row-label { grid-column: 1 / -1; font-size: 0.65rem; color: #555; text-transform: uppercase; letter-spacing: 0.1em; padding: 0.5rem 0 0.2rem; border-top: 1px solid #1a1a2a; }
+  .arch-row-label:first-child { border-top: none; }
+
+  .arch-arrow { grid-column: 1 / -1; text-align: center; color: #333; font-size: 0.8rem; line-height: 1; padding: 0.1rem 0; }
+
+  /* Comparison table */
+  .comp-table { width: 100%; border-collapse: collapse; font-size: 0.65rem; margin-top: 0.5rem; }
+  .comp-table th { text-align: left; color: #a29bfe; padding: 0.3rem 0.5rem; border-bottom: 1px solid #333; font-weight: bold; }
+  .comp-table td { padding: 0.3rem 0.5rem; border-bottom: 1px solid #1a1a2a; }
+  .comp-table tr:hover td { background: #111122; }
+  .comp-table .val-good { color: #55efc4; }
+  .comp-table .val-warn { color: #ffd93d; }
+  .comp-table .val-bad { color: #ff6b6b; }
+
+  .note { max-width: 1200px; margin: 1rem auto; padding: 0.75rem; background: #111; border-left: 3px solid #a29bfe; border-radius: 0 6px 6px 0; font-size: 0.75rem; color: #aaa; line-height: 1.5; }
+
+  @media (max-width: 768px) {
+    .main-layout { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<h1>Chapter 11: Synthesis — Choosing Your Patterns</h1>
+<p class="subtitle">Interactive decision framework for data integration patterns</p>
+
+<div class="main-layout">
+  <!-- Left panel: controls -->
+  <div>
+    <div class="panel">
+      <div class="panel-title">Requirements</div>
+
+      <div class="control-group">
+        <label>Consistency <span class="val-display" id="v-consistency">strong</span></label>
+        <select id="c-consistency">
+          <option value="eventual">Eventual (acceptable lag)</option>
+          <option value="strong" selected>Strong (no data loss)</option>
+        </select>
+      </div>
+
+      <div class="control-group">
+        <label>Latency Budget <span class="val-display" id="v-latency">100ms</span></label>
+        <input type="range" id="c-latency" min="1" max="5000" value="100" step="1">
+      </div>
+
+      <div class="control-group">
+        <label>Volume / Day <span class="val-display" id="v-volume">10,000</span></label>
+        <input type="range" id="c-volume" min="100" max="2000000" value="10000" step="100">
+      </div>
+
+      <div class="control-group">
+        <label>Downstream Services <span class="val-display" id="v-downstream">2</span></label>
+        <input type="range" id="c-downstream" min="1" max="20" value="2" step="1">
+      </div>
+
+      <div class="control-group">
+        <label>Team Size (Ops-Capable) <span class="val-display" id="v-team">5</span></label>
+        <input type="range" id="c-team" min="1" max="50" value="5" step="1">
+      </div>
+
+      <div class="toggle-row">
+        <span class="lbl">Needs Audit Trail</span>
+        <label class="toggle-sw"><input type="checkbox" id="c-audit"><span class="slider"></span></label>
+      </div>
+
+      <div class="toggle-row">
+        <span class="lbl">Can Modify App Code</span>
+        <label class="toggle-sw"><input type="checkbox" id="c-modify" checked><span class="slider"></span></label>
+      </div>
+
+      <div class="toggle-row">
+        <span class="lbl">Real-Time Analytics</span>
+        <label class="toggle-sw"><input type="checkbox" id="c-realtime"><span class="slider"></span></label>
+      </div>
+
+      <div class="toggle-row">
+        <span class="lbl">Multi-Service Transactions</span>
+        <label class="toggle-sw"><input type="checkbox" id="c-multisvc"><span class="slider"></span></label>
+      </div>
+    </div>
+
+    <!-- Quick scenarios -->
+    <div class="panel" style="margin-top: 1rem;">
+      <div class="panel-title">Quick Scenarios</div>
+      <select id="scenario-select" style="margin-bottom: 0;">
+        <option value="custom">Custom (use sliders above)</option>
+        <option value="startup">A: Small Startup (1K/day)</option>
+        <option value="growing">B: Growing Platform (100K/day)</option>
+        <option value="enterprise">C: Enterprise (1M/day)</option>
+        <option value="analytics">D: Analytics Team (legacy)</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Right panel: results -->
+  <div>
+    <div class="panel">
+      <div class="panel-title">Recommended Pattern Stack</div>
+      <div id="recommendations"></div>
+
+      <div class="result-section" style="margin-top: 1rem;">
+        <h3>Reasoning</h3>
+        <ul class="reasoning-list" id="reasoning"></ul>
+      </div>
+
+      <div class="result-section">
+        <h3>Complexity Estimate</h3>
+        <div class="complexity-bar">
+          <div class="bar"><div class="fill" id="complexity-fill" style="width: 30%; background: #55efc4;"></div></div>
+          <span class="label" id="complexity-label">Low</span>
+        </div>
+      </div>
+
+      <div class="result-section">
+        <h3>Production Tools</h3>
+        <div class="tools-list" id="tools"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Architecture diagram -->
+<div class="arch-section">
+  <div class="panel">
+    <div class="panel-title">Complete FoodDash Architecture — Click a component for details</div>
+    <div class="arch-diagram">
+      <div class="arch-grid" id="arch-grid">
+
+        <div class="arch-row-label">Ingress</div>
+        <div class="arch-node" data-chapters="all" style="grid-column: 2/5;">
+          <div class="node-name">API Gateway</div>
+          <div class="node-desc">Orders, queries, webhooks</div>
+        </div>
+
+        <div class="arch-arrow">v v v</div>
+        <div class="arch-row-label">Write Path</div>
+
+        <div class="arch-node" data-chapters="ch05" style="grid-column: 1/3;">
+          <div class="node-name">Order Service</div>
+          <div class="node-chapter">Ch05 Event Sourcing</div>
+          <div class="node-desc">Append-only event store</div>
+        </div>
+        <div class="arch-node" data-chapters="ch02" style="grid-column: 3/4;">
+          <div class="node-name">Outbox Table</div>
+          <div class="node-chapter">Ch02</div>
+          <div class="node-desc">Atomic write guarantee</div>
+        </div>
+        <div class="arch-node" data-chapters="ch06,ch07" style="grid-column: 4/6;">
+          <div class="node-name">Read Models</div>
+          <div class="node-chapter">Ch06 CQRS + Ch07 Mat. Views</div>
+          <div class="node-desc">Pre-computed query results</div>
+        </div>
+
+        <div class="arch-arrow">v v v</div>
+        <div class="arch-row-label">Delivery</div>
+
+        <div class="arch-node" data-chapters="ch03,ch04" style="grid-column: 1/3;">
+          <div class="node-name">CDC / Polling Publisher</div>
+          <div class="node-chapter">Ch03 Polling / Ch04 CDC</div>
+          <div class="node-desc">Reliable event delivery</div>
+        </div>
+        <div class="arch-node" data-chapters="ch08" style="grid-column: 3/5;">
+          <div class="node-name">Idempotent Consumers</div>
+          <div class="node-chapter">Ch08</div>
+          <div class="node-desc">Dedup + exactly-once semantics</div>
+        </div>
+
+        <div class="arch-arrow">v v v</div>
+        <div class="arch-row-label">Event Bus</div>
+
+        <div class="arch-node" data-chapters="all" style="grid-column: 1/6;">
+          <div class="node-name">Event Bus / Log (Kafka)</div>
+          <div class="node-desc">Durable, ordered event stream connecting all services</div>
+        </div>
+
+        <div class="arch-arrow">v v v</div>
+        <div class="arch-row-label">Consumers</div>
+
+        <div class="arch-node" data-chapters="ch09" style="grid-column: 1/3;">
+          <div class="node-name">Saga Orchestrator</div>
+          <div class="node-chapter">Ch09</div>
+          <div class="node-desc">Cross-service transactions</div>
+        </div>
+        <div class="arch-node" data-chapters="ch10" style="grid-column: 3/4;">
+          <div class="node-name">Stream Processing</div>
+          <div class="node-chapter">Ch10</div>
+          <div class="node-desc">Real-time aggregations</div>
+        </div>
+        <div class="arch-node" data-chapters="other" style="grid-column: 4/6;">
+          <div class="node-name">Other Services</div>
+          <div class="node-desc">Search, notifications, billing</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Master comparison table -->
+<div class="arch-section" style="margin-top: 1.5rem;">
+  <div class="panel">
+    <div class="panel-title">Master Benchmark Comparison</div>
+    <div style="overflow-x: auto;">
+    <table class="comp-table" id="comp-table">
+      <thead>
+        <tr>
+          <th>Pattern</th><th>Consistency</th><th>Lost</th><th>Ghost</th>
+          <th>Dupes</th><th>p50</th><th>p99</th><th>Throughput</th><th>Complexity</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  This is the final chapter. Start with Layer 1 (transactional outbox), add layers only when
+  you have a concrete need. Most teams should stop at Layer 3 (outbox + polling/CDC + idempotent consumers).
+  Event sourcing and CQRS are powerful but carry a high complexity tax — use them when you need
+  audit trails, temporal queries, or multiple divergent read models.
+</div>
+
+<script>
+const BENCHMARKS = [
+  { pattern: "Ch01 Naive Dual Writes", ch: "ch01", consistency: "~95%", cClass: "val-bad", lost: "~50", ghost: "0", dupes: "0", p50: "0.1ms", p99: "0.2ms", thru: "4,700/s", complexity: "Low" },
+  { pattern: "Ch02 Transactional Outbox", ch: "ch02", consistency: "100%*", cClass: "val-good", lost: "0", ghost: "0", dupes: "0", p50: "0.1ms", p99: "0.2ms", thru: "8,100/s", complexity: "Low" },
+  { pattern: "Ch03 Polling (500ms)", ch: "ch03", consistency: "100%", cClass: "val-good", lost: "0", ghost: "0", dupes: "0", p50: "3,000ms", p99: "5,000ms", thru: "170/s", complexity: "Medium" },
+  { pattern: "Ch03 Polling (50ms)", ch: "ch03", consistency: "100%", cClass: "val-good", lost: "0", ghost: "0", dupes: "0", p50: "250ms", p99: "460ms", thru: "1,350/s", complexity: "Medium" },
+  { pattern: "Ch04 CDC", ch: "ch04", consistency: "100%", cClass: "val-good", lost: "0", ghost: "0", dupes: "0", p50: "6ms", p99: "11ms", thru: "4,500/s", complexity: "Med-High" },
+  { pattern: "Ch05 Event Sourcing", ch: "ch05", consistency: "100%", cClass: "val-good", lost: "0", ghost: "0", dupes: "0", p50: "0.2ms", p99: "0.3ms", thru: "2,450/s", complexity: "High" },
+  { pattern: "Ch06 CQRS", ch: "ch06", consistency: "100%**", cClass: "val-warn", lost: "0", ghost: "0", dupes: "0", p50: "0.2ms", p99: "0.3ms", thru: "1,880/s", complexity: "High" },
+  { pattern: "Ch07 Materialized Views", ch: "ch07", consistency: "100%**", cClass: "val-warn", lost: "0", ghost: "0", dupes: "0", p50: "0.2ms", p99: "0.3ms", thru: "1,640/s", complexity: "High" },
+  { pattern: "Ch08 Idempotent Consumers", ch: "ch08", consistency: "100%", cClass: "val-good", lost: "0", ghost: "0", dupes: "0***", p50: "0.3ms", p99: "0.4ms", thru: "1,950/s", complexity: "High" },
+  { pattern: "Ch09 Saga (choreography)", ch: "ch09", consistency: "87%****", cClass: "val-warn", lost: "---", ghost: "---", dupes: "---", p50: "0.01ms", p99: "0.02ms", thru: "44,600/s", complexity: "High" },
+  { pattern: "Ch09 Saga (orchestration)", ch: "ch09", consistency: "87%****", cClass: "val-warn", lost: "---", ghost: "---", dupes: "---", p50: "0.3ms", p99: "0.5ms", thru: "2,850/s", complexity: "High" },
+  { pattern: "Ch10 Stream Processing", ch: "ch10", consistency: "100%", cClass: "val-good", lost: "0", ghost: "0", dupes: "0", p50: "~1ms", p99: "~5ms", thru: "~3,000/s", complexity: "High" },
+];
+
+const SCENARIOS = {
+  startup:    { consistency: "strong", latency: 5000, volume: 1000, downstream: 1, team: 2, audit: false, modify: true, realtime: false, multisvc: false },
+  growing:    { consistency: "strong", latency: 100, volume: 100000, downstream: 4, team: 8, audit: false, modify: true, realtime: true, multisvc: true },
+  enterprise: { consistency: "strong", latency: 200, volume: 1000000, downstream: 8, team: 20, audit: true, modify: true, realtime: true, multisvc: true },
+  analytics:  { consistency: "eventual", latency: 5000, volume: 500000, downstream: 3, team: 5, audit: false, modify: false, realtime: true, multisvc: false },
+};
+
+const COMPLEXITY_MAP = { "Low": 20, "Low-Medium": 35, "Medium": 50, "Medium-High": 65, "High": 85 };
+const COMPLEXITY_COLORS = { "Low": "#55efc4", "Low-Medium": "#81ecec", "Medium": "#ffd93d", "Medium-High": "#fdcb6e", "High": "#ff6b6b" };
+
+// --- Build benchmark table ---
+(function() {
+  const tbody = document.querySelector("#comp-table tbody");
+  for (const b of BENCHMARKS) {
+    const tr = document.createElement("tr");
+    tr.dataset.ch = b.ch;
+    tr.innerHTML = `<td>${b.pattern}</td><td class="${b.cClass}">${b.consistency}</td><td>${b.lost}</td><td>${b.ghost}</td><td>${b.dupes}</td><td>${b.p50}</td><td>${b.p99}</td><td>${b.thru}</td><td>${b.complexity}</td>`;
+    tbody.appendChild(tr);
+  }
+})();
+
+// --- Decision engine (mirrors Python version) ---
+function recommend(reqs) {
+  const recs = [];
+  const chain = [];
+  const tools = [];
+  let complexity = "Low";
+
+  const r = reqs;
+
+  if (r.consistency === "strong") {
+    chain.push("Strong consistency required -> naive dual writes are out (Ch01 loses ~5%)");
+
+    if (r.audit) {
+      chain.push("Audit trail needed -> event sourcing stores every state change (Ch05)");
+      recs.push({ pattern: "Event Sourcing", chapter: "Ch05", reason: "Immutable event log provides complete audit trail", priority: 1, ch: "ch05" });
+      tools.push("EventStoreDB", "Axon Framework");
+      chain.push("Event sourcing pairs naturally with CQRS for read performance (Ch06)");
+      recs.push({ pattern: "CQRS", chapter: "Ch06", reason: "Separate read models from event-sourced write model", priority: 1, ch: "ch06" });
+      if (r.downstream > 1) {
+        chain.push("Multiple read models -> materialized views (Ch07)");
+        recs.push({ pattern: "Materialized Views", chapter: "Ch07", reason: "Pre-computed read models for each downstream need", priority: 2, ch: "ch07" });
+      }
+      complexity = "High";
+    } else if (r.latency < 50) {
+      chain.push(`Latency budget ${r.latency}ms is tight -> CDC captures changes at DB level (Ch04)`);
+      recs.push({ pattern: "Change Data Capture (CDC)", chapter: "Ch04", reason: "Sub-50ms latency by reading the DB transaction log", priority: 1, ch: "ch04" });
+      tools.push("Debezium", "Kafka Connect");
+      if (!r.modify) chain.push("Cannot modify app code -> CDC is ideal (no code changes needed)");
+      complexity = "Medium-High";
+    } else {
+      chain.push("Strong consistency, moderate latency -> transactional outbox (Ch02)");
+      recs.push({ pattern: "Transactional Outbox", chapter: "Ch02", reason: "Atomic write + event in same DB transaction", priority: 1, ch: "ch02" });
+      tools.push("PostgreSQL", "Debezium (outbox connector)");
+      if (r.latency > 500) {
+        chain.push(`Latency budget ${r.latency}ms allows polling (Ch03)`);
+        recs.push({ pattern: "Polling Publisher", chapter: "Ch03", reason: "Simple, reliable delivery via periodic polling", priority: 1, ch: "ch03" });
+        complexity = "Low-Medium";
+      } else {
+        chain.push(`Latency budget ${r.latency}ms -> pair outbox with CDC for faster delivery (Ch04)`);
+        recs.push({ pattern: "CDC (outbox table)", chapter: "Ch04", reason: "Read outbox table via CDC for low-latency delivery", priority: 1, ch: "ch04" });
+        complexity = "Medium";
+      }
+    }
+  } else {
+    chain.push("Eventual consistency acceptable -> simpler patterns possible");
+    if (r.volume < 5000 && r.team < 5) {
+      chain.push("Low volume + small team -> outbox + polling is sufficient (Ch02 + Ch03)");
+      recs.push({ pattern: "Transactional Outbox", chapter: "Ch02", reason: "Atomic writes even with small team", priority: 1, ch: "ch02" });
+      recs.push({ pattern: "Polling Publisher", chapter: "Ch03", reason: "No infrastructure overhead, just a periodic query", priority: 1, ch: "ch03" });
+      complexity = "Low";
+    } else {
+      chain.push(`Volume ${r.volume.toLocaleString()}/day -> CDC scales better than polling (Ch04)`);
+      recs.push({ pattern: "Change Data Capture (CDC)", chapter: "Ch04", reason: "Scales to high volume without polling overhead", priority: 1, ch: "ch04" });
+      tools.push("Debezium", "Kafka Connect", "Apache Kafka");
+      complexity = "Medium";
+    }
+  }
+
+  if (r.multisvc) {
+    chain.push("Multi-service coordination needed -> sagas (Ch09)");
+    recs.push({ pattern: "Saga (Orchestration)", chapter: "Ch09", reason: "Coordinate distributed transactions with compensating actions", priority: r.downstream > 2 ? 1 : 2, ch: "ch09" });
+    tools.push("Temporal", "AWS Step Functions");
+    if (["Low","Low-Medium"].includes(complexity)) complexity = "Medium-High";
+  }
+
+  if (r.downstream > 1 || r.consistency === "strong") {
+    chain.push("Multiple consumers or strong consistency -> idempotent consumers are essential (Ch08)");
+    recs.push({ pattern: "Idempotent Consumers", chapter: "Ch08", reason: "At-least-once delivery means duplicates will happen; handle them", priority: 2, ch: "ch08" });
+  }
+
+  if (r.realtime) {
+    chain.push("Real-time analytics needed -> stream processing (Ch10)");
+    recs.push({ pattern: "Stream Processing", chapter: "Ch10", reason: "Windowed aggregations, joins, and real-time dashboards", priority: recs.length === 0 ? 1 : 2, ch: "ch10" });
+    tools.push("Apache Flink", "Apache Kafka Streams", "Materialize");
+    if (complexity === "Low") complexity = "Medium";
+  }
+
+  recs.sort((a, b) => a.priority - b.priority);
+  const uniqueTools = [...new Set(tools)];
+  return { recs, chain, complexity, tools: uniqueTools };
+}
+
+// --- Read controls ---
+function readControls() {
+  return {
+    consistency: document.getElementById("c-consistency").value,
+    latency: +document.getElementById("c-latency").value,
+    volume: +document.getElementById("c-volume").value,
+    downstream: +document.getElementById("c-downstream").value,
+    team: +document.getElementById("c-team").value,
+    audit: document.getElementById("c-audit").checked,
+    modify: document.getElementById("c-modify").checked,
+    realtime: document.getElementById("c-realtime").checked,
+    multisvc: document.getElementById("c-multisvc").checked,
+  };
+}
+
+function setControls(s) {
+  document.getElementById("c-consistency").value = s.consistency;
+  document.getElementById("c-latency").value = s.latency;
+  document.getElementById("c-volume").value = s.volume;
+  document.getElementById("c-downstream").value = s.downstream;
+  document.getElementById("c-team").value = s.team;
+  document.getElementById("c-audit").checked = s.audit;
+  document.getElementById("c-modify").checked = s.modify;
+  document.getElementById("c-realtime").checked = s.realtime;
+  document.getElementById("c-multisvc").checked = s.multisvc;
+  updateDisplayValues();
+  update();
+}
+
+function updateDisplayValues() {
+  document.getElementById("v-consistency").textContent = document.getElementById("c-consistency").value;
+  document.getElementById("v-latency").textContent = (+document.getElementById("c-latency").value).toLocaleString() + "ms";
+  document.getElementById("v-volume").textContent = (+document.getElementById("c-volume").value).toLocaleString();
+  document.getElementById("v-downstream").textContent = document.getElementById("c-downstream").value;
+  document.getElementById("v-team").textContent = document.getElementById("c-team").value;
+}
+
+// --- Render ---
+function update() {
+  updateDisplayValues();
+  const reqs = readControls();
+  const result = recommend(reqs);
+
+  // Recommendations
+  const recDiv = document.getElementById("recommendations");
+  recDiv.innerHTML = "";
+  const recommendedChapters = new Set();
+  for (const rec of result.recs) {
+    recommendedChapters.add(rec.ch);
+    const cls = rec.priority === 1 ? "primary" : rec.priority === 2 ? "complement" : "optional";
+    const badge = rec.priority === 1 ? "PRIMARY" : rec.priority === 2 ? "COMPLEMENT" : "OPTIONAL";
+    const card = document.createElement("div");
+    card.className = `rec-card ${cls}`;
+    card.innerHTML = `<div class="rec-header"><span class="rec-pattern">${rec.pattern}</span><span class="rec-chapter">${rec.chapter}</span></div><div class="rec-reason">${rec.reason}</div><span class="rec-badge">${badge}</span>`;
+    recDiv.appendChild(card);
+  }
+
+  // Reasoning
+  const rList = document.getElementById("reasoning");
+  rList.innerHTML = "";
+  for (const step of result.chain) {
+    const li = document.createElement("li");
+    li.textContent = step;
+    rList.appendChild(li);
+  }
+
+  // Complexity
+  const pct = COMPLEXITY_MAP[result.complexity] || 50;
+  const clr = COMPLEXITY_COLORS[result.complexity] || "#ffd93d";
+  document.getElementById("complexity-fill").style.width = pct + "%";
+  document.getElementById("complexity-fill").style.background = clr;
+  document.getElementById("complexity-label").textContent = result.complexity;
+
+  // Tools
+  const toolsDiv = document.getElementById("tools");
+  toolsDiv.innerHTML = "";
+  for (const t of result.tools) {
+    const tag = document.createElement("span");
+    tag.className = "tool-tag";
+    tag.textContent = t;
+    toolsDiv.appendChild(tag);
+  }
+
+  // Highlight architecture nodes
+  document.querySelectorAll(".arch-node").forEach(node => {
+    const chs = (node.dataset.chapters || "").split(",");
+    const isHighlighted = chs.some(c => recommendedChapters.has(c)) || chs.includes("all");
+    node.classList.toggle("highlighted", isHighlighted);
+  });
+
+  // Highlight table rows
+  document.querySelectorAll("#comp-table tbody tr").forEach(tr => {
+    const ch = tr.dataset.ch;
+    tr.style.background = recommendedChapters.has(ch) ? "#111122" : "transparent";
+    tr.style.borderLeft = recommendedChapters.has(ch) ? "3px solid #55efc4" : "none";
+  });
+}
+
+// --- Wire up events ---
+document.querySelectorAll("input, select").forEach(el => {
+  el.addEventListener("input", () => {
+    document.getElementById("scenario-select").value = "custom";
+    update();
+  });
+});
+
+document.getElementById("scenario-select").addEventListener("change", function() {
+  if (this.value !== "custom" && SCENARIOS[this.value]) {
+    setControls(SCENARIOS[this.value]);
+  }
+});
+
+// Architecture node click
+document.querySelectorAll(".arch-node").forEach(node => {
+  node.addEventListener("click", () => {
+    const name = node.querySelector(".node-name").textContent;
+    const desc = node.querySelector(".node-desc").textContent;
+    const ch = node.querySelector(".node-chapter")?.textContent || "";
+    alert(`${name}\n${ch}\n\n${desc}`);
+  });
+});
+
+// Initial render
+update();
+</script>
+</body>
+</html>
