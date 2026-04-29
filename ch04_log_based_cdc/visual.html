@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ch04: Log-based CDC</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'SF Mono', 'Fira Code', monospace; background: #0a0a0f; color: #e0e0e0; min-height: 100vh; padding: 2rem; }
+  h1 { text-align: center; color: #a29bfe; margin-bottom: 0.25rem; font-size: 1.4rem; }
+  .subtitle { text-align: center; color: #888; margin-bottom: 2rem; font-size: 0.85rem; }
+
+  .pipeline { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 0.5rem; max-width: 1000px; margin: 0 auto 2rem; align-items: start; }
+  .stage { background: #111122; border: 1px solid #222; border-radius: 8px; padding: 1rem; }
+  .stage-title { font-size: 0.85rem; font-weight: bold; margin-bottom: 0.75rem; padding-bottom: 0.5rem; border-bottom: 1px solid #333; }
+
+  .arrow { font-size: 1.5rem; color: #444; align-self: center; text-align: center; padding-top: 1rem; }
+  .arrow.active { color: #a29bfe; }
+  .arrow-label { font-size: 0.6rem; color: #666; display: block; }
+
+  .row { font-size: 0.75rem; padding: 0.25rem 0.5rem; margin: 0.15rem 0; border-radius: 3px; display: flex; justify-content: space-between; animation: slideIn 0.2s; }
+  @keyframes slideIn { from { opacity: 0; transform: translateX(-10px); } }
+  .row.insert { background: #1a2a1a; color: #4ecdc4; }
+  .row.update { background: #2a2a1a; color: #ffd93d; }
+  .row.delete { background: #2a1a1a; color: #ff6b6b; }
+  .row.event { background: #1a1a2a; color: #a29bfe; }
+
+  .controls { text-align: center; margin: 1.5rem 0; }
+  .btn { padding: 0.6rem 1.5rem; border: none; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 0.85rem; font-weight: bold; margin: 0 0.25rem; }
+  .btn-insert { background: #4ecdc4; color: #0a0a0f; }
+  .btn-update { background: #ffd93d; color: #0a0a0f; }
+  .btn-delete { background: #ff6b6b; color: #0a0a0f; }
+  .btn-burst { background: #a29bfe; color: #0a0a0f; }
+  .btn:hover { opacity: 0.9; }
+
+  .metrics { display: flex; justify-content: center; gap: 2rem; margin: 1.5rem 0; }
+  .metric { text-align: center; }
+  .metric .label { font-size: 0.65rem; color: #888; text-transform: uppercase; }
+  .metric .value { font-size: 1.3rem; font-weight: bold; }
+
+  .note { max-width: 800px; margin: 2rem auto; padding: 1rem; background: #111; border-left: 3px solid #a29bfe; border-radius: 0 6px 6px 0; font-size: 0.8rem; color: #aaa; line-height: 1.5; }
+</style>
+</head>
+<body>
+
+<h1>Chapter 04: Log-based Change Data Capture</h1>
+<p class="subtitle">DB triggers capture every change → CDC reader publishes to broker</p>
+
+<div class="metrics">
+  <div class="metric"><div class="label">Writes</div><div class="value" style="color:#74b9ff" id="m-writes">0</div></div>
+  <div class="metric"><div class="label">Changelog Entries</div><div class="value" style="color:#a29bfe" id="m-changelog">0</div></div>
+  <div class="metric"><div class="label">Events Published</div><div class="value" style="color:#4ecdc4" id="m-events">0</div></div>
+  <div class="metric"><div class="label">Avg Latency</div><div class="value" style="color:#ffd93d" id="m-latency">—</div></div>
+</div>
+
+<div class="pipeline">
+  <div class="stage">
+    <div class="stage-title" style="color:#74b9ff">Orders Table</div>
+    <div id="orders-list" style="max-height:300px;overflow-y:auto"></div>
+  </div>
+  <div class="arrow">
+    <div class="arrow-label">trigger fires</div>→
+  </div>
+  <div class="stage">
+    <div class="stage-title" style="color:#a29bfe">Changelog (WAL sim)</div>
+    <div id="changelog-list" style="max-height:300px;overflow-y:auto"></div>
+  </div>
+  <div class="arrow" id="cdc-arrow">
+    <div class="arrow-label">CDC reader</div>→
+  </div>
+  <div class="stage">
+    <div class="stage-title" style="color:#4ecdc4">Broker → Consumers</div>
+    <div id="events-list" style="max-height:300px;overflow-y:auto"></div>
+  </div>
+</div>
+
+<div class="controls">
+  <button class="btn btn-insert" onclick="doInsert()">INSERT Order</button>
+  <button class="btn btn-update" onclick="doUpdate()">UPDATE Status</button>
+  <button class="btn btn-delete" onclick="doDelete()">DELETE Order</button>
+  <button class="btn btn-burst" onclick="doBurst()">Burst: 20 INSERTs</button>
+</div>
+
+<div class="note">
+  <strong>Key insight:</strong> The application just writes to the orders table normally.
+  No outbox table, no special code. The database trigger automatically captures every
+  INSERT, UPDATE, and DELETE into the changelog. The CDC reader tails the changelog
+  and publishes change events. In production, Debezium does this by reading PostgreSQL's
+  WAL or MySQL's binlog — same concept, no triggers needed.
+</div>
+
+<script>
+let writes = 0, changelogCount = 0, eventsCount = 0;
+let orderIds = [];
+let latencies = [];
+const MAX = 15;
+
+function doInsert() {
+  writes++;
+  const id = 'ORD-' + String(writes).padStart(4, '0');
+  orderIds.push(id);
+  const t = Date.now();
+
+  addRow('orders-list', `${id} — PLACED`, 'insert');
+
+  // Trigger fires synchronously
+  changelogCount++;
+  addRow('changelog-list', `#${changelogCount} INSERT ${id}`, 'insert');
+
+  // CDC reader picks it up almost immediately
+  setTimeout(() => {
+    eventsCount++;
+    const lat = Date.now() - t;
+    latencies.push(lat);
+    addRow('events-list', `OrderPlaced ${id} (${lat}ms)`, 'event');
+    updateMetrics();
+  }, Math.random() * 20 + 5);
+
+  updateMetrics();
+}
+
+function doUpdate() {
+  if (!orderIds.length) return;
+  writes++;
+  const id = orderIds[Math.floor(Math.random() * orderIds.length)];
+  const t = Date.now();
+
+  addRow('orders-list', `${id} — CONFIRMED`, 'update');
+  changelogCount++;
+  addRow('changelog-list', `#${changelogCount} UPDATE ${id}`, 'update');
+
+  setTimeout(() => {
+    eventsCount++;
+    const lat = Date.now() - t;
+    latencies.push(lat);
+    addRow('events-list', `OrderConfirmed ${id} (${lat}ms)`, 'event');
+    updateMetrics();
+  }, Math.random() * 20 + 5);
+
+  updateMetrics();
+}
+
+function doDelete() {
+  if (!orderIds.length) return;
+  writes++;
+  const id = orderIds.pop();
+  const t = Date.now();
+
+  addRow('orders-list', `${id} — DELETED`, 'delete');
+  changelogCount++;
+  addRow('changelog-list', `#${changelogCount} DELETE ${id}`, 'delete');
+
+  setTimeout(() => {
+    eventsCount++;
+    const lat = Date.now() - t;
+    latencies.push(lat);
+    addRow('events-list', `OrderCancelled ${id} (${lat}ms)`, 'event');
+    updateMetrics();
+  }, Math.random() * 20 + 5);
+
+  updateMetrics();
+}
+
+function doBurst() {
+  for (let i = 0; i < 20; i++) setTimeout(() => doInsert(), i * 50);
+}
+
+function addRow(containerId, text, cls) {
+  const c = document.getElementById(containerId);
+  const row = document.createElement('div');
+  row.className = 'row ' + cls;
+  row.textContent = text;
+  c.appendChild(row);
+  while (c.children.length > MAX) c.removeChild(c.firstChild);
+  c.scrollTop = c.scrollHeight;
+}
+
+function updateMetrics() {
+  document.getElementById('m-writes').textContent = writes;
+  document.getElementById('m-changelog').textContent = changelogCount;
+  document.getElementById('m-events').textContent = eventsCount;
+  if (latencies.length) {
+    const avg = latencies.reduce((a,b) => a+b, 0) / latencies.length;
+    document.getElementById('m-latency').textContent = Math.round(avg) + 'ms';
+  }
+}
+</script>
+</body>
+</html>
