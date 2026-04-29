@@ -342,3 +342,6 @@ async def main() -> None:
     print()
     print("  -> Chapter 10: Event-Driven Architecture")
     print()
+
+    from .recovery import run_recovery_demo
+    await run_recovery_demo()

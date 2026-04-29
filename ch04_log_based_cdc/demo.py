@@ -209,3 +209,6 @@ async def main() -> None:
     print()
     print("  → Chapter 05: Event Sourcing")
     print()
+
+    from .recovery import run_recovery_demo
+    await run_recovery_demo()

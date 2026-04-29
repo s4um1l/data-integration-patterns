@@ -311,3 +311,6 @@ async def main() -> None:
     print()
     print("  -> Chapter 09: Sagas")
     print()
+
+    from .recovery import run_recovery_demo
+    await run_recovery_demo()

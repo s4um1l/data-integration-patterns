@@ -250,3 +250,6 @@ async def main() -> None:
     print()
     print("  → Chapter 06: CQRS")
     print()
+
+    from .recovery import run_recovery_demo
+    await run_recovery_demo()

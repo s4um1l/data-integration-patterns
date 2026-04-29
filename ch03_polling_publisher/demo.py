@@ -226,3 +226,7 @@ async def main() -> None:
     print()
     print("  → Chapter 04: Log-based Change Data Capture (CDC)")
     print()
+
+    # ── Recovery Demonstration ────────────────────────────────────────
+    from .recovery import run_recovery_demo
+    await run_recovery_demo()

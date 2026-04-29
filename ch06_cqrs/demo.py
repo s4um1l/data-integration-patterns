@@ -319,3 +319,6 @@ async def main() -> None:
     print()
     print("  -> Chapter 07: Sagas / Process Managers")
     print()
+
+    from .recovery import run_recovery_demo
+    await run_recovery_demo()
