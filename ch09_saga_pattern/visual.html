@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ch09: Saga Pattern</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'SF Mono', 'Fira Code', monospace; background: #0a0a0f; color: #e0e0e0; min-height: 100vh; padding: 1.5rem; }
+  h1 { text-align: center; color: #a29bfe; margin-bottom: 0.25rem; font-size: 1.3rem; }
+  .subtitle { text-align: center; color: #888; margin-bottom: 1.5rem; font-size: 0.8rem; }
+
+  .metrics-bar { display: flex; justify-content: center; gap: 2.5rem; margin-bottom: 1.5rem; flex-wrap: wrap; }
+  .metric { text-align: center; }
+  .metric .label { font-size: 0.6rem; color: #666; text-transform: uppercase; letter-spacing: 0.05em; }
+  .metric .value { font-size: 1.2rem; font-weight: bold; }
+  .metric .value.green { color: #55efc4; }
+  .metric .value.red { color: #ff6b6b; }
+  .metric .value.yellow { color: #ffd93d; }
+  .metric .value.purple { color: #a29bfe; }
+
+  .saga-container { max-width: 900px; margin: 0 auto 1.5rem; }
+
+  /* Pipeline steps */
+  .pipeline { display: flex; align-items: center; justify-content: center; gap: 0; margin: 2rem 0; }
+  .step-box { width: 160px; padding: 1rem 0.75rem; border-radius: 8px; text-align: center; position: relative; transition: all 0.4s; border: 2px solid #333; background: #111122; }
+  .step-box .step-name { font-size: 0.85rem; font-weight: bold; margin-bottom: 0.3rem; }
+  .step-box .step-detail { font-size: 0.6rem; color: #888; min-height: 1.2em; }
+  .step-box .step-icon { font-size: 1.5rem; margin-bottom: 0.4rem; }
+
+  .step-box.idle { border-color: #333; }
+  .step-box.active { border-color: #74b9ff; box-shadow: 0 0 15px rgba(116, 185, 255, 0.3); }
+  .step-box.success { border-color: #55efc4; background: #0d2218; }
+  .step-box.failed { border-color: #ff6b6b; background: #2a0d0d; }
+  .step-box.compensating { border-color: #ffd93d; background: #2a2a0d; animation: pulse 0.6s infinite alternate; }
+  .step-box.compensated { border-color: #ffd93d; background: #1a1a0d; }
+
+  @keyframes pulse { from { box-shadow: 0 0 5px rgba(255, 217, 61, 0.2); } to { box-shadow: 0 0 20px rgba(255, 217, 61, 0.5); } }
+
+  .arrow { width: 40px; height: 2px; background: #333; position: relative; flex-shrink: 0; }
+  .arrow::after { content: ''; position: absolute; right: -1px; top: -4px; border: 5px solid transparent; border-left: 8px solid #333; }
+  .arrow.forward { background: #55efc4; }
+  .arrow.forward::after { border-left-color: #55efc4; }
+  .arrow.backward { background: #ff6b6b; transform: scaleX(-1); }
+  .arrow.backward::after { border-left-color: #ff6b6b; }
+
+  /* Event log */
+  .event-log { background: #111122; border: 1px solid #222; border-radius: 8px; padding: 0.75rem; margin: 1.5rem auto; max-width: 900px; max-height: 250px; overflow-y: auto; }
+  .event-log .panel-title { font-size: 0.8rem; color: #a29bfe; font-weight: bold; margin-bottom: 0.5rem; padding-bottom: 0.4rem; border-bottom: 1px solid #222; }
+  .log-entry { font-size: 0.7rem; padding: 0.2rem 0; display: flex; gap: 0.5rem; animation: fadeIn 0.3s; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; } }
+  .log-entry .ts { color: #555; min-width: 60px; }
+  .log-entry .ev-type { min-width: 200px; font-weight: bold; }
+  .log-entry .ev-detail { color: #888; }
+  .log-entry.ev-success .ev-type { color: #55efc4; }
+  .log-entry.ev-fail .ev-type { color: #ff6b6b; }
+  .log-entry.ev-comp .ev-type { color: #ffd93d; }
+  .log-entry.ev-start .ev-type { color: #74b9ff; }
+
+  /* Controls */
+  .controls { text-align: center; margin: 1.5rem 0; display: flex; justify-content: center; gap: 0.75rem; flex-wrap: wrap; align-items: center; }
+  .btn { padding: 0.5rem 1.2rem; border: none; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 0.8rem; font-weight: bold; transition: opacity 0.2s; }
+  .btn:hover { opacity: 0.85; }
+  .btn:disabled { opacity: 0.3; cursor: not-allowed; }
+  .btn-run { background: #55efc4; color: #0a0a0f; }
+  .btn-fail { background: #ff6b6b; color: #0a0a0f; }
+  .btn-reset { background: #666; color: #e0e0e0; }
+  .btn-batch { background: #a29bfe; color: #0a0a0f; }
+
+  .toggle-group { display: flex; align-items: center; gap: 0.5rem; font-size: 0.75rem; }
+  .toggle-group label { color: #888; cursor: pointer; }
+  .toggle { position: relative; width: 36px; height: 20px; }
+  .toggle input { opacity: 0; width: 0; height: 0; }
+  .toggle .slider { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: #333; border-radius: 10px; transition: 0.3s; cursor: pointer; }
+  .toggle .slider::before { content: ''; position: absolute; width: 14px; height: 14px; left: 3px; bottom: 3px; background: #888; border-radius: 50%; transition: 0.3s; }
+  .toggle input:checked + .slider { background: #ff6b6b; }
+  .toggle input:checked + .slider::before { transform: translateX(16px); background: #fff; }
+
+  select { background: #1a1a2a; color: #e0e0e0; border: 1px solid #333; border-radius: 4px; padding: 0.3rem 0.5rem; font-family: inherit; font-size: 0.75rem; }
+
+  /* Compensation path labels */
+  .path-label { text-align: center; margin: 0.5rem 0; font-size: 0.7rem; }
+  .path-label.success-path { color: #55efc4; }
+  .path-label.comp-path { color: #ff6b6b; }
+
+  .note { max-width: 900px; margin: 1.5rem auto; padding: 0.75rem; background: #111; border-left: 3px solid #a29bfe; border-radius: 0 6px 6px 0; font-size: 0.75rem; color: #aaa; line-height: 1.5; }
+
+  /* Batch results */
+  .batch-results { max-width: 900px; margin: 1rem auto; background: #111122; border: 1px solid #222; border-radius: 8px; padding: 0.75rem; display: none; }
+  .batch-results.visible { display: block; }
+  .batch-results .panel-title { font-size: 0.8rem; color: #a29bfe; font-weight: bold; margin-bottom: 0.5rem; padding-bottom: 0.4rem; border-bottom: 1px solid #222; }
+  .batch-bar { display: flex; height: 24px; border-radius: 4px; overflow: hidden; margin: 0.5rem 0; }
+  .batch-bar .seg-success { background: #55efc4; }
+  .batch-bar .seg-compensated { background: #ffd93d; }
+  .batch-bar .seg-failed { background: #ff6b6b; }
+  .batch-legend { display: flex; gap: 1rem; font-size: 0.65rem; margin-top: 0.3rem; }
+  .batch-legend span { display: flex; align-items: center; gap: 0.3rem; }
+  .batch-legend .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+</style>
+</head>
+<body>
+
+<h1>Chapter 09: Saga Pattern</h1>
+<p class="subtitle">Distributed transactions via compensating actions</p>
+
+<div class="metrics-bar">
+  <div class="metric"><div class="label">Sagas Run</div><div class="value purple" id="m-total">0</div></div>
+  <div class="metric"><div class="label">Succeeded</div><div class="value green" id="m-success">0</div></div>
+  <div class="metric"><div class="label">Compensated</div><div class="value yellow" id="m-comp">0</div></div>
+  <div class="metric"><div class="label">Failed</div><div class="value red" id="m-failed">0</div></div>
+  <div class="metric"><div class="label">Success Rate</div><div class="value green" id="m-rate">-</div></div>
+</div>
+
+<div class="saga-container">
+  <div class="path-label success-path" id="success-label" style="visibility:hidden">--- success path ---></div>
+  <div class="pipeline" id="pipeline">
+    <div class="step-box idle" id="step-order">
+      <div class="step-icon">&#128230;</div>
+      <div class="step-name">Place Order</div>
+      <div class="step-detail" id="detail-order">&nbsp;</div>
+    </div>
+    <div class="arrow" id="arrow-1"></div>
+    <div class="step-box idle" id="step-inventory">
+      <div class="step-icon">&#128230;</div>
+      <div class="step-name">Inventory</div>
+      <div class="step-detail" id="detail-inventory">Reserve items</div>
+    </div>
+    <div class="arrow" id="arrow-2"></div>
+    <div class="step-box idle" id="step-payment">
+      <div class="step-icon">&#128179;</div>
+      <div class="step-name">Payment</div>
+      <div class="step-detail" id="detail-payment">Charge customer</div>
+    </div>
+    <div class="arrow" id="arrow-3"></div>
+    <div class="step-box idle" id="step-driver">
+      <div class="step-icon">&#128666;</div>
+      <div class="step-name">Driver</div>
+      <div class="step-detail" id="detail-driver">Assign driver</div>
+    </div>
+  </div>
+  <div class="path-label comp-path" id="comp-label" style="visibility:hidden"><--- compensation path ---</div>
+</div>
+
+<div class="controls">
+  <button class="btn btn-run" id="btn-run" onclick="runSaga()">Run Saga</button>
+  <button class="btn btn-batch" id="btn-batch" onclick="runBatch()">Run 100 Sagas</button>
+  <button class="btn btn-reset" onclick="resetAll()">Reset</button>
+
+  <div class="toggle-group">
+    <label>Inject failure at:</label>
+    <select id="fail-target">
+      <option value="none">No injection</option>
+      <option value="inventory">Inventory</option>
+      <option value="payment" selected>Payment</option>
+      <option value="driver">Driver</option>
+    </select>
+  </div>
+</div>
+
+<div class="event-log" id="event-log">
+  <div class="panel-title">Event Log</div>
+</div>
+
+<div class="batch-results" id="batch-results">
+  <div class="panel-title">Batch Results (100 sagas, 5% failure per step)</div>
+  <div class="batch-bar" id="batch-bar"></div>
+  <div class="batch-legend">
+    <span><span class="swatch" style="background:#55efc4"></span> Completed</span>
+    <span><span class="swatch" style="background:#ffd93d"></span> Compensated</span>
+    <span><span class="swatch" style="background:#ff6b6b"></span> Failed compensation</span>
+  </div>
+  <div style="font-size:0.7rem; margin-top:0.5rem; color:#aaa;" id="batch-stats"></div>
+</div>
+
+<div class="note">
+  <strong>Saga Pattern:</strong> A saga is a sequence of local transactions. Each step has a compensating action
+  that semantically undoes its effect. Compensation is NOT rollback — a refund is a new forward transaction.
+  <br><br>
+  <strong>Choreography:</strong> services react to events autonomously (decentralized, hard to track).
+  <strong>Orchestration:</strong> a central coordinator drives steps (easy to reason about, but SPOF).
+  <br><br>
+  Select a failure injection point and click <strong>Run Saga</strong> to see the compensation path animate backwards.
+  Click <strong>Run 100 Sagas</strong> to see statistical outcomes with random 5% failures.
+</div>
+
+<script>
+const STEP_DELAY = 600;
+const COMP_DELAY = 500;
+
+let stats = { total: 0, success: 0, comp: 0, failed: 0 };
+let running = false;
+
+const steps = ['order', 'inventory', 'payment', 'driver'];
+const arrows = ['arrow-1', 'arrow-2', 'arrow-3'];
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+function log(type, evType, detail) {
+  const el = document.getElementById('event-log');
+  const d = document.createElement('div');
+  d.className = 'log-entry ev-' + type;
+  const now = new Date();
+  const ts = now.toISOString().slice(11, 23);
+  d.innerHTML = `<span class="ts">${ts}</span><span class="ev-type">${evType}</span><span class="ev-detail">${detail || ''}</span>`;
+  el.appendChild(d);
+  el.scrollTop = el.scrollHeight;
+}
+
+function setStep(id, cls, detail) {
+  const el = document.getElementById('step-' + id);
+  el.className = 'step-box ' + cls;
+  if (detail !== undefined) document.getElementById('detail-' + id).textContent = detail;
+}
+
+function setArrow(idx, cls) {
+  if (idx >= 0 && idx < arrows.length) document.getElementById(arrows[idx]).className = 'arrow ' + cls;
+}
+
+function resetSteps() {
+  steps.forEach(s => setStep(s, 'idle'));
+  arrows.forEach(a => document.getElementById(a).className = 'arrow');
+  document.getElementById('detail-order').innerHTML = '&nbsp;';
+  document.getElementById('detail-inventory').textContent = 'Reserve items';
+  document.getElementById('detail-payment').textContent = 'Charge customer';
+  document.getElementById('detail-driver').textContent = 'Assign driver';
+  document.getElementById('success-label').style.visibility = 'hidden';
+  document.getElementById('comp-label').style.visibility = 'hidden';
+}
+
+function updateMetrics() {
+  document.getElementById('m-total').textContent = stats.total;
+  document.getElementById('m-success').textContent = stats.success;
+  document.getElementById('m-comp').textContent = stats.comp;
+  document.getElementById('m-failed').textContent = stats.failed;
+  document.getElementById('m-rate').textContent = stats.total > 0 ? (stats.success / stats.total * 100).toFixed(0) + '%' : '-';
+}
+
+async function runSaga() {
+  if (running) return;
+  running = true;
+  document.getElementById('btn-run').disabled = true;
+  document.getElementById('btn-batch').disabled = true;
+
+  resetSteps();
+  const failAt = document.getElementById('fail-target').value;
+  const orderId = 'ord-' + Math.random().toString(36).slice(2, 8);
+  stats.total++;
+
+  // Step 0: Order placed
+  setStep('order', 'active', orderId);
+  log('start', 'ORDER_PLACED', orderId);
+  await sleep(STEP_DELAY);
+  setStep('order', 'success', orderId);
+  document.getElementById('success-label').style.visibility = 'visible';
+
+  // Step 1: Inventory
+  setArrow(0, 'forward');
+  setStep('inventory', 'active', 'Reserving...');
+  log('start', 'RESERVE_INVENTORY', 'processing...');
+  await sleep(STEP_DELAY);
+
+  if (failAt === 'inventory') {
+    setStep('inventory', 'failed', 'FAILED');
+    log('fail', 'INVENTORY_FAILED', 'Simulated failure');
+    stats.total; // no compensation needed
+    stats.comp++;
+    updateMetrics();
+    running = false;
+    document.getElementById('btn-run').disabled = false;
+    document.getElementById('btn-batch').disabled = false;
+    return;
+  }
+
+  setStep('inventory', 'success', 'Reserved');
+  log('success', 'INVENTORY_RESERVED', 'sku-a3f21b');
+
+  // Step 2: Payment
+  setArrow(1, 'forward');
+  setStep('payment', 'active', 'Charging...');
+  log('start', 'CHARGE_PAYMENT', 'processing...');
+  await sleep(STEP_DELAY);
+
+  if (failAt === 'payment') {
+    setStep('payment', 'failed', 'FAILED');
+    log('fail', 'PAYMENT_FAILED', 'Simulated failure');
+    document.getElementById('comp-label').style.visibility = 'visible';
+
+    // Compensate: release inventory
+    await sleep(COMP_DELAY);
+    setStep('inventory', 'compensating', 'Releasing...');
+    setArrow(0, 'backward');
+    log('comp', 'RELEASE_INVENTORY', 'compensating...');
+    await sleep(COMP_DELAY);
+    setStep('inventory', 'compensated', 'Released');
+    log('comp', 'INVENTORY_RELEASED', 'compensation complete');
+
+    stats.comp++;
+    updateMetrics();
+    running = false;
+    document.getElementById('btn-run').disabled = false;
+    document.getElementById('btn-batch').disabled = false;
+    return;
+  }
+
+  setStep('payment', 'success', 'Charged');
+  log('success', 'PAYMENT_CHARGED', 'txn-7e2b9f01');
+
+  // Step 3: Driver
+  setArrow(2, 'forward');
+  setStep('driver', 'active', 'Assigning...');
+  log('start', 'ASSIGN_DRIVER', 'processing...');
+  await sleep(STEP_DELAY);
+
+  if (failAt === 'driver') {
+    setStep('driver', 'failed', 'FAILED');
+    log('fail', 'DRIVER_FAILED', 'Simulated failure');
+    document.getElementById('comp-label').style.visibility = 'visible';
+
+    // Compensate: refund payment, then release inventory
+    await sleep(COMP_DELAY);
+    setStep('payment', 'compensating', 'Refunding...');
+    setArrow(1, 'backward');
+    log('comp', 'REFUND_PAYMENT', 'compensating...');
+    await sleep(COMP_DELAY);
+    setStep('payment', 'compensated', 'Refunded');
+    log('comp', 'PAYMENT_REFUNDED', 'compensation complete');
+
+    await sleep(COMP_DELAY);
+    setStep('inventory', 'compensating', 'Releasing...');
+    setArrow(0, 'backward');
+    log('comp', 'RELEASE_INVENTORY', 'compensating...');
+    await sleep(COMP_DELAY);
+    setStep('inventory', 'compensated', 'Released');
+    log('comp', 'INVENTORY_RELEASED', 'compensation complete');
+
+    stats.comp++;
+    updateMetrics();
+    running = false;
+    document.getElementById('btn-run').disabled = false;
+    document.getElementById('btn-batch').disabled = false;
+    return;
+  }
+
+  setStep('driver', 'success', 'Assigned');
+  log('success', 'DRIVER_ASSIGNED', 'driver-b4c82e');
+  log('success', 'SAGA_COMPLETED', orderId + ' fully processed');
+
+  stats.success++;
+  updateMetrics();
+  running = false;
+  document.getElementById('btn-run').disabled = false;
+  document.getElementById('btn-batch').disabled = false;
+}
+
+async function runBatch() {
+  if (running) return;
+  running = true;
+  document.getElementById('btn-run').disabled = true;
+  document.getElementById('btn-batch').disabled = true;
+
+  const BATCH = 100;
+  const FAIL_RATE = 0.05;
+  let success = 0, compensated = 0, failedComp = 0;
+
+  for (let i = 0; i < BATCH; i++) {
+    let failed = false;
+    let failedStep = -1;
+    const stepsToRun = 3; // inventory, payment, driver
+
+    for (let s = 0; s < stepsToRun; s++) {
+      if (Math.random() < FAIL_RATE) {
+        failed = true;
+        failedStep = s;
+        break;
+      }
+    }
+
+    if (!failed) {
+      success++;
+      stats.success++;
+    } else {
+      // Compensate all steps before failedStep
+      let compOk = true;
+      // Compensation failure is rare (1% chance per step)
+      for (let c = failedStep - 1; c >= 0; c--) {
+        if (Math.random() < 0.01) compOk = false;
+      }
+      if (compOk) {
+        compensated++;
+        stats.comp++;
+      } else {
+        failedComp++;
+        stats.failed++;
+      }
+    }
+    stats.total++;
+  }
+
+  updateMetrics();
+
+  // Show batch bar
+  const total = success + compensated + failedComp;
+  const bar = document.getElementById('batch-bar');
+  bar.innerHTML = '';
+  if (success > 0) { const d = document.createElement('div'); d.className = 'seg-success'; d.style.width = (success/total*100)+'%'; bar.appendChild(d); }
+  if (compensated > 0) { const d = document.createElement('div'); d.className = 'seg-compensated'; d.style.width = (compensated/total*100)+'%'; bar.appendChild(d); }
+  if (failedComp > 0) { const d = document.createElement('div'); d.className = 'seg-failed'; d.style.width = (failedComp/total*100)+'%'; bar.appendChild(d); }
+
+  document.getElementById('batch-stats').textContent =
+    `Completed: ${success} (${(success/total*100).toFixed(0)}%) | Compensated: ${compensated} | Failed compensation: ${failedComp} | P(success) = 0.95^3 = ${(0.95**3*100).toFixed(1)}%`;
+  document.getElementById('batch-results').classList.add('visible');
+
+  log('start', 'BATCH_COMPLETE', `${BATCH} sagas: ${success} ok, ${compensated} compensated, ${failedComp} orphaned`);
+
+  running = false;
+  document.getElementById('btn-run').disabled = false;
+  document.getElementById('btn-batch').disabled = false;
+}
+
+function resetAll() {
+  if (running) return;
+  stats = { total: 0, success: 0, comp: 0, failed: 0 };
+  updateMetrics();
+  resetSteps();
+  const el = document.getElementById('event-log');
+  el.innerHTML = '<div class="panel-title">Event Log</div>';
+  document.getElementById('batch-results').classList.remove('visible');
+}
+</script>
+</body>
+</html>

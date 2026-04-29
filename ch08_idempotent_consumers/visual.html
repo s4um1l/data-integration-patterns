@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ch08: Idempotent Consumers</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'SF Mono', 'Fira Code', monospace; background: #0a0a0f; color: #e0e0e0; min-height: 100vh; padding: 1.5rem; }
+  h1 { text-align: center; color: #fd79a8; margin-bottom: 0.25rem; font-size: 1.3rem; }
+  .subtitle { text-align: center; color: #888; margin-bottom: 1.5rem; font-size: 0.8rem; }
+
+  .metrics-bar { display: flex; justify-content: center; gap: 2.5rem; margin-bottom: 1.5rem; flex-wrap: wrap; }
+  .metric { text-align: center; }
+  .metric .label { font-size: 0.6rem; color: #666; text-transform: uppercase; letter-spacing: 0.05em; }
+  .metric .value { font-size: 1.2rem; font-weight: bold; }
+
+  .stream-panel { background: #111122; border: 1px solid #222; border-radius: 8px; padding: 0.75rem; margin-bottom: 1.5rem; max-width: 1200px; margin-left: auto; margin-right: auto; }
+  .stream-panel .panel-title { font-size: 0.8rem; color: #fd79a8; font-weight: bold; margin-bottom: 0.5rem; padding-bottom: 0.4rem; border-bottom: 1px solid #222; }
+  .stream-scroll { display: flex; gap: 0.3rem; overflow-x: auto; padding: 0.3rem 0; min-height: 32px; }
+  .stream-event { font-size: 0.6rem; padding: 0.2rem 0.5rem; border-radius: 3px; white-space: nowrap; flex-shrink: 0; animation: popIn 0.25s; }
+  @keyframes popIn { from { opacity: 0; transform: scale(0.8); } }
+  .ev-normal { background: #1a2a1a; color: #4ecdc4; }
+  .ev-duplicate { background: #3a1a1a; color: #ff6b6b; border: 1px solid #ff6b6b44; }
+
+  .comparison { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; max-width: 1200px; margin: 0 auto 1.5rem; }
+  @media (max-width: 700px) { .comparison { grid-template-columns: 1fr; } }
+
+  .consumer-card { background: #111122; border: 1px solid #222; border-radius: 8px; padding: 1rem; }
+  .consumer-card.danger { border-color: #ff6b6b44; }
+  .consumer-card.safe { border-color: #55efc444; }
+  .card-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; padding-bottom: 0.5rem; border-bottom: 1px solid #222; }
+  .card-header .title { font-size: 0.85rem; font-weight: bold; }
+  .card-header .badge { font-size: 0.6rem; padding: 0.15rem 0.5rem; border-radius: 10px; }
+  .badge-danger { background: #ff6b6b33; color: #ff6b6b; }
+  .badge-safe { background: #55efc433; color: #55efc4; }
+
+  .billing-total { font-size: 1.8rem; font-weight: bold; margin: 0.5rem 0; text-align: center; }
+  .billing-total.wrong { color: #ff6b6b; }
+  .billing-total.correct { color: #55efc4; }
+
+  .billing-expected { text-align: center; font-size: 0.7rem; color: #888; margin-bottom: 0.75rem; }
+  .overcharge { text-align: center; font-size: 0.85rem; font-weight: bold; margin-bottom: 0.75rem; }
+  .overcharge.bad { color: #ff6b6b; }
+  .overcharge.good { color: #55efc4; }
+
+  .event-log { max-height: 180px; overflow-y: auto; font-size: 0.6rem; border: 1px solid #1a1a2a; border-radius: 4px; padding: 0.4rem; }
+  .log-entry { padding: 0.15rem 0.3rem; border-radius: 2px; margin-bottom: 0.1rem; }
+  .log-processed { background: #1a2a1a22; color: #4ecdc4; }
+  .log-duplicate { background: #3a1a1a22; color: #ff6b6b; }
+  .log-skipped { background: #1a1a2a22; color: #74b9ff; }
+
+  .dedup-table { background: #111122; border: 1px solid #222; border-radius: 8px; padding: 1rem; max-width: 1200px; margin: 0 auto 1.5rem; }
+  .dedup-title { font-size: 0.8rem; color: #74b9ff; font-weight: bold; margin-bottom: 0.5rem; padding-bottom: 0.4rem; border-bottom: 1px solid #222; }
+  .dedup-grid { display: flex; flex-wrap: wrap; gap: 0.25rem; max-height: 80px; overflow-y: auto; }
+  .dedup-entry { font-size: 0.55rem; padding: 0.15rem 0.4rem; background: #1a1a2a; border-radius: 3px; color: #74b9ff; }
+  .dedup-entry.hit { background: #2a1a2a; color: #fd79a8; animation: flashHit 0.4s; }
+  @keyframes flashHit { from { background: #fd79a866; } }
+
+  .controls { text-align: center; margin: 1.5rem 0; }
+  .btn { padding: 0.5rem 1.2rem; border: none; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 0.8rem; font-weight: bold; margin: 0 0.2rem; transition: opacity 0.2s; }
+  .btn:hover { opacity: 0.85; }
+  .btn:disabled { opacity: 0.3; cursor: not-allowed; }
+  .btn-place { background: #4ecdc4; color: #0a0a0f; }
+  .btn-dup { background: #ff6b6b; color: #0a0a0f; }
+  .btn-burst { background: #ffd93d; color: #0a0a0f; }
+  .btn-reset { background: #636e72; color: #e0e0e0; }
+
+  .note { max-width: 1200px; margin: 1.5rem auto; padding: 0.75rem; background: #111; border-left: 3px solid #fd79a8; border-radius: 0 6px 6px 0; font-size: 0.75rem; color: #aaa; line-height: 1.5; }
+</style>
+</head>
+<body>
+
+<h1>Chapter 08: Idempotent Consumers</h1>
+<p class="subtitle">At-least-once delivery means duplicates. Your consumer must handle them safely.</p>
+
+<div class="metrics-bar">
+  <div class="metric"><div class="label">Events Sent</div><div class="value" style="color:#4ecdc4" id="m-sent">0</div></div>
+  <div class="metric"><div class="label">Duplicates</div><div class="value" style="color:#ff6b6b" id="m-dupes">0</div></div>
+  <div class="metric"><div class="label">Naive Total</div><div class="value wrong" id="m-naive">$0</div></div>
+  <div class="metric"><div class="label">Safe Total</div><div class="value correct" id="m-safe">$0</div></div>
+  <div class="metric"><div class="label">Expected</div><div class="value" style="color:#888" id="m-expected">$0</div></div>
+  <div class="metric"><div class="label">Dedup Table</div><div class="value" style="color:#74b9ff" id="m-dedup">0</div></div>
+</div>
+
+<div class="stream-panel">
+  <div class="panel-title">Event Stream (at-least-once delivery — duplicates highlighted in red)</div>
+  <div class="stream-scroll" id="event-stream"></div>
+</div>
+
+<div class="comparison">
+  <!-- Naive Consumer -->
+  <div class="consumer-card danger">
+    <div class="card-header">
+      <span class="title" style="color:#ff6b6b">Naive Consumer</span>
+      <span class="badge badge-danger">NO DEDUP</span>
+    </div>
+    <div class="billing-expected">Expected: <span id="naive-expected">$0.00</span></div>
+    <div class="billing-total wrong" id="naive-total">$0.00</div>
+    <div class="overcharge bad" id="naive-overcharge">Overcharge: $0.00</div>
+    <div class="event-log" id="naive-log"></div>
+  </div>
+
+  <!-- Idempotent Consumer -->
+  <div class="consumer-card safe">
+    <div class="card-header">
+      <span class="title" style="color:#55efc4">Idempotent Consumer</span>
+      <span class="badge badge-safe">DEDUP TABLE</span>
+    </div>
+    <div class="billing-expected">Expected: <span id="safe-expected">$0.00</span></div>
+    <div class="billing-total correct" id="safe-total">$0.00</div>
+    <div class="overcharge good" id="safe-overcharge">Overcharge: $0.00</div>
+    <div class="event-log" id="safe-log"></div>
+  </div>
+</div>
+
+<div class="dedup-table">
+  <div class="dedup-title">Dedup Table (processed event IDs) <span id="dedup-count" style="color:#666;font-weight:normal;font-size:0.65rem">0 entries</span></div>
+  <div class="dedup-grid" id="dedup-grid"></div>
+</div>
+
+<div class="controls">
+  <button class="btn btn-place" onclick="placeOrder()">Place Order</button>
+  <button class="btn btn-dup" onclick="sendDuplicate()">Send Duplicate</button>
+  <button class="btn btn-burst" onclick="burstWithDuplicates()">Burst: 20 Orders (10% dupes)</button>
+  <button class="btn btn-reset" onclick="resetAll()">Reset</button>
+</div>
+
+<div class="note">
+  <strong>Key insight:</strong> Both consumers receive the <em>exact same</em> event stream — including duplicates.
+  The naive consumer blindly adds every charge, inflating the total. The idempotent consumer checks its dedup
+  table first: if the event_id was already processed, skip it. The check, process, and mark all happen in one
+  transaction — no gap for duplicates to slip through.
+</div>
+
+<script>
+// -- State ----------------------------------------------------------------
+let orderCounter = 0;
+let eventCounter = 0;
+let duplicateCount = 0;
+let expectedCents = 0;
+let naiveCents = 0;
+let safeCents = 0;
+let processedIds = new Set();
+let lastEventId = null;
+let eventHistory = [];
+
+function randInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+function fmtDollars(cents) { return '$' + (cents / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+
+// -- Core logic -----------------------------------------------------------
+function createEvent() {
+  orderCounter++;
+  eventCounter++;
+  const id = 'evt-' + String(eventCounter).padStart(4, '0');
+  const orderId = 'ORD-' + String(orderCounter).padStart(3, '0');
+  const amount = randInt(800, 4000);
+  return { id, orderId, amount, isDuplicate: false };
+}
+
+function processEvent(event) {
+  lastEventId = event.id;
+  eventHistory.push(event);
+
+  // Add to stream display
+  addStreamBubble(event);
+
+  // Expected total: only count non-duplicates
+  if (!event.isDuplicate) {
+    expectedCents += event.amount;
+  }
+
+  // -- Naive consumer: processes EVERYTHING --
+  naiveCents += event.amount;
+  addLogEntry('naive-log', event, event.isDuplicate ? 'duplicate' : 'processed');
+
+  // -- Idempotent consumer: checks dedup table --
+  if (processedIds.has(event.id)) {
+    // Duplicate caught!
+    addLogEntry('safe-log', event, 'skipped');
+    highlightDedupEntry(event.id);
+  } else {
+    safeCents += event.amount;
+    processedIds.add(event.id);
+    addDedupEntry(event.id);
+    addLogEntry('safe-log', event, 'processed');
+  }
+
+  if (event.isDuplicate) {
+    duplicateCount++;
+  }
+
+  updateMetrics();
+}
+
+// -- UI helpers -----------------------------------------------------------
+function addStreamBubble(event) {
+  const el = document.getElementById('event-stream');
+  const bubble = document.createElement('div');
+  bubble.className = 'stream-event ' + (event.isDuplicate ? 'ev-duplicate' : 'ev-normal');
+  bubble.textContent = event.isDuplicate
+    ? `DUP ${event.id} ${event.orderId}`
+    : `${event.id} ${event.orderId} ${fmtDollars(event.amount)}`;
+  el.appendChild(bubble);
+  el.scrollLeft = el.scrollWidth;
+}
+
+function addLogEntry(logId, event, type) {
+  const log = document.getElementById(logId);
+  const entry = document.createElement('div');
+  const cls = type === 'processed' ? 'log-processed' : type === 'skipped' ? 'log-skipped' : 'log-duplicate';
+  entry.className = 'log-entry ' + cls;
+  if (type === 'processed') {
+    entry.textContent = `+ ${event.id} ${event.orderId} ${fmtDollars(event.amount)}`;
+  } else if (type === 'skipped') {
+    entry.textContent = `SKIP ${event.id} (already in dedup table)`;
+  } else {
+    entry.textContent = `+ ${event.id} ${event.orderId} ${fmtDollars(event.amount)} [DUPLICATE!]`;
+  }
+  log.appendChild(entry);
+  log.scrollTop = log.scrollHeight;
+}
+
+function addDedupEntry(eventId) {
+  const grid = document.getElementById('dedup-grid');
+  const el = document.createElement('div');
+  el.className = 'dedup-entry';
+  el.id = 'dedup-' + eventId;
+  el.textContent = eventId;
+  grid.appendChild(el);
+}
+
+function highlightDedupEntry(eventId) {
+  const el = document.getElementById('dedup-' + eventId);
+  if (el) {
+    el.className = 'dedup-entry hit';
+    setTimeout(() => { el.className = 'dedup-entry'; }, 500);
+  }
+}
+
+function updateMetrics() {
+  document.getElementById('m-sent').textContent = eventHistory.length;
+  document.getElementById('m-dupes').textContent = duplicateCount;
+  document.getElementById('m-naive').textContent = fmtDollars(naiveCents);
+  document.getElementById('m-safe').textContent = fmtDollars(safeCents);
+  document.getElementById('m-expected').textContent = fmtDollars(expectedCents);
+  document.getElementById('m-dedup').textContent = processedIds.size;
+
+  document.getElementById('naive-expected').textContent = fmtDollars(expectedCents);
+  document.getElementById('naive-total').textContent = fmtDollars(naiveCents);
+  const naiveOver = Math.max(0, naiveCents - expectedCents);
+  document.getElementById('naive-overcharge').textContent = 'Overcharge: ' + fmtDollars(naiveOver);
+  document.getElementById('naive-overcharge').className = 'overcharge ' + (naiveOver > 0 ? 'bad' : 'good');
+
+  document.getElementById('safe-expected').textContent = fmtDollars(expectedCents);
+  document.getElementById('safe-total').textContent = fmtDollars(safeCents);
+  const safeOver = Math.max(0, safeCents - expectedCents);
+  document.getElementById('safe-overcharge').textContent = 'Overcharge: ' + fmtDollars(safeOver);
+
+  document.getElementById('dedup-count').textContent = processedIds.size + ' entries';
+
+  // Color the naive total red if overcharging
+  const naiveEl = document.getElementById('m-naive');
+  naiveEl.className = naiveOver > 0 ? 'value wrong' : 'value correct';
+}
+
+// -- Actions --------------------------------------------------------------
+function placeOrder() {
+  const event = createEvent();
+  processEvent(event);
+}
+
+function sendDuplicate() {
+  if (!lastEventId || eventHistory.length === 0) return;
+  // Resend the last event (same event_id = same event)
+  const lastOriginal = eventHistory.filter(e => !e.isDuplicate).slice(-1)[0];
+  if (!lastOriginal) return;
+  const dup = { ...lastOriginal, isDuplicate: true };
+  processEvent(dup);
+}
+
+function burstWithDuplicates() {
+  let delay = 0;
+  for (let i = 0; i < 20; i++) {
+    setTimeout(() => {
+      const event = createEvent();
+      processEvent(event);
+      // 10% chance of immediate duplicate
+      if (Math.random() < 0.10) {
+        setTimeout(() => {
+          const dup = { ...event, isDuplicate: true };
+          processEvent(dup);
+        }, 30);
+      }
+    }, delay);
+    delay += 80;
+  }
+}
+
+function resetAll() {
+  orderCounter = 0;
+  eventCounter = 0;
+  duplicateCount = 0;
+  expectedCents = 0;
+  naiveCents = 0;
+  safeCents = 0;
+  processedIds = new Set();
+  lastEventId = null;
+  eventHistory = [];
+
+  document.getElementById('event-stream').innerHTML = '';
+  document.getElementById('naive-log').innerHTML = '';
+  document.getElementById('safe-log').innerHTML = '';
+  document.getElementById('dedup-grid').innerHTML = '';
+  updateMetrics();
+}
+
+// -- Init -----------------------------------------------------------------
+updateMetrics();
+</script>
+</body>
+</html>
