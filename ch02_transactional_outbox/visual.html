@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ch02: Transactional Outbox</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'SF Mono', 'Fira Code', monospace; background: #0a0a0f; color: #e0e0e0; min-height: 100vh; padding: 2rem; }
+  h1 { text-align: center; color: #4ecdc4; margin-bottom: 0.25rem; font-size: 1.4rem; }
+  .subtitle { text-align: center; color: #888; margin-bottom: 2rem; font-size: 0.85rem; }
+
+  .transaction-box { max-width: 700px; margin: 2rem auto; border: 2px solid #4ecdc4; border-radius: 12px; padding: 1.5rem; background: #0a1a1a; }
+  .tx-header { text-align: center; color: #4ecdc4; font-size: 1rem; font-weight: bold; margin-bottom: 1rem; }
+  .tx-label { font-size: 0.7rem; color: #4ecdc4; text-transform: uppercase; letter-spacing: 2px; margin-bottom: 0.25rem; }
+
+  .tables { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+  .table-box { background: #111122; border: 1px solid #222; border-radius: 8px; padding: 1rem; }
+  .table-title { font-size: 0.85rem; font-weight: bold; margin-bottom: 0.75rem; padding-bottom: 0.5rem; border-bottom: 1px solid #333; }
+  .orders-title { color: #74b9ff; }
+  .outbox-title { color: #ffd93d; }
+
+  .table-row { display: flex; justify-content: space-between; padding: 0.3rem 0; font-size: 0.75rem; border-bottom: 1px dotted #1a1a2e; animation: fadeIn 0.3s; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
+  .row-id { color: #888; }
+  .row-status { font-weight: bold; }
+  .row-status.saved { color: #4ecdc4; }
+  .row-status.pending { color: #ffd93d; }
+
+  .broker-area { max-width: 700px; margin: 2rem auto; text-align: center; }
+  .broker-box { background: #1a1a2e; border: 1px dashed #444; border-radius: 8px; padding: 1.5rem; }
+  .broker-empty { color: #666; font-style: italic; }
+
+  .arrow-down { text-align: center; font-size: 2rem; color: #333; margin: 1rem 0; }
+  .arrow-down.blocked { color: #ff6b6b; }
+
+  .controls { text-align: center; margin: 2rem 0; }
+  .btn { padding: 0.6rem 2rem; background: #4ecdc4; color: #0a0a0f; border: none; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 0.9rem; font-weight: bold; margin: 0 0.5rem; }
+  .btn:hover { background: #45b7aa; }
+  .btn:disabled { opacity: 0.4; cursor: default; }
+
+  .stats { display: flex; justify-content: center; gap: 2rem; margin: 1.5rem 0; }
+  .stat { text-align: center; }
+  .stat .label { font-size: 0.7rem; color: #888; text-transform: uppercase; }
+  .stat .value { font-size: 1.5rem; font-weight: bold; }
+  .stat .value.green { color: #4ecdc4; }
+  .stat .value.yellow { color: #ffd93d; }
+  .stat .value.red { color: #ff6b6b; }
+
+  .comparison { max-width: 700px; margin: 2rem auto; font-size: 0.8rem; }
+  .comp-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.5rem; padding: 0.5rem; border-bottom: 1px solid #1a1a2e; }
+  .comp-header { color: #888; font-weight: bold; background: #111; border-radius: 4px; }
+</style>
+</head>
+<body>
+
+<h1>Chapter 02: Transactional Outbox</h1>
+<p class="subtitle">Write order + event in ONE database transaction</p>
+
+<div class="stats">
+  <div class="stat"><div class="label">Orders</div><div class="value green" id="s-orders">0</div></div>
+  <div class="stat"><div class="label">Outbox Events</div><div class="value yellow" id="s-outbox">0</div></div>
+  <div class="stat"><div class="label">Lost Events</div><div class="value green" id="s-lost">0</div></div>
+  <div class="stat"><div class="label">Write Consistency</div><div class="value green" id="s-consistency">100%</div></div>
+</div>
+
+<div class="transaction-box">
+  <div class="tx-label">single database transaction</div>
+  <div class="tx-header">BEGIN TRANSACTION ... COMMIT</div>
+  <div class="tables">
+    <div class="table-box">
+      <div class="table-title orders-title">orders table</div>
+      <div id="orders-list"></div>
+    </div>
+    <div class="table-box">
+      <div class="table-title outbox-title">outbox table</div>
+      <div id="outbox-list"></div>
+    </div>
+  </div>
+</div>
+
+<div class="arrow-down blocked">↓ ✗ No publisher yet</div>
+
+<div class="broker-area">
+  <div class="broker-box">
+    <div class="broker-empty">Message Broker — empty, waiting for a publisher (Ch03)</div>
+  </div>
+</div>
+
+<div class="controls">
+  <button class="btn" onclick="placeOrder()">+ Place Order</button>
+  <button class="btn" onclick="placeBatch()" style="background: #ffd93d;">+ Place 50 Orders</button>
+</div>
+
+<div class="comparison">
+  <div class="comp-row comp-header"><span>Metric</span><span>Ch01 Naive</span><span>Ch02 Outbox</span></div>
+  <div class="comp-row"><span>Write consistency</span><span style="color:#ff6b6b">~95%</span><span style="color:#4ecdc4">100%</span></div>
+  <div class="comp-row"><span>Lost events</span><span style="color:#ff6b6b">~50/1000</span><span style="color:#4ecdc4">0</span></div>
+  <div class="comp-row"><span>E2E delivery</span><span style="color:#ffd93d">Yes (lossy)</span><span style="color:#ff6b6b">No — stuck in DB</span></div>
+  <div class="comp-row"><span>Extra writes</span><span>0</span><span style="color:#ffd93d">+1 per order</span></div>
+</div>
+
+<script>
+let orderCount = 0;
+const MAX_VISIBLE = 15;
+
+function makeId() { return 'ORD-' + String(++orderCount).padStart(4, '0'); }
+
+function placeOrder() {
+  const id = makeId();
+  addRow('orders-list', id, 'saved', 'saved');
+  addRow('outbox-list', id, 'pending', 'pending');
+  updateStats();
+}
+
+function placeBatch() {
+  for (let i = 0; i < 50; i++) setTimeout(() => placeOrder(), i * 40);
+}
+
+function addRow(containerId, id, statusText, statusClass) {
+  const container = document.getElementById(containerId);
+  const row = document.createElement('div');
+  row.className = 'table-row';
+  row.innerHTML = `<span class="row-id">${id}</span><span class="row-status ${statusClass}">${statusText}</span>`;
+  container.appendChild(row);
+  // Keep only last N visible
+  while (container.children.length > MAX_VISIBLE) container.removeChild(container.firstChild);
+}
+
+function updateStats() {
+  document.getElementById('s-orders').textContent = orderCount;
+  document.getElementById('s-outbox').textContent = orderCount;
+  document.getElementById('s-lost').textContent = '0';
+  document.getElementById('s-consistency').textContent = '100%';
+}
+</script>
+</body>
+</html>

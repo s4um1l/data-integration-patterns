@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ch03: Polling Publisher</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'SF Mono', 'Fira Code', monospace; background: #0a0a0f; color: #e0e0e0; min-height: 100vh; padding: 2rem; }
+  h1 { text-align: center; color: #ffd93d; margin-bottom: 0.25rem; font-size: 1.4rem; }
+  .subtitle { text-align: center; color: #888; margin-bottom: 2rem; font-size: 0.85rem; }
+
+  .pipeline { display: flex; justify-content: center; align-items: flex-start; gap: 1rem; max-width: 1000px; margin: 0 auto 2rem; flex-wrap: wrap; }
+  .stage { background: #111122; border: 1px solid #222; border-radius: 8px; padding: 1rem; min-width: 200px; flex: 1; max-width: 280px; }
+  .stage-title { font-size: 0.85rem; font-weight: bold; margin-bottom: 0.75rem; padding-bottom: 0.5rem; border-bottom: 1px solid #333; }
+  .c-blue { color: #74b9ff; }
+  .c-yellow { color: #ffd93d; }
+  .c-green { color: #4ecdc4; }
+  .c-purple { color: #a29bfe; }
+
+  .stage-row { font-size: 0.75rem; padding: 0.2rem 0; display: flex; justify-content: space-between; }
+  .published { color: #4ecdc4; }
+  .pending { color: #ffd93d; }
+  .received { color: #a29bfe; }
+
+  .arrow { font-size: 1.5rem; color: #444; align-self: center; padding-top: 1rem; }
+  .arrow.pulse { animation: pulse 1s infinite; }
+  @keyframes pulse { 0%, 100% { color: #444; } 50% { color: #ffd93d; } }
+
+  .controls { text-align: center; margin: 1.5rem 0; }
+  .btn { padding: 0.6rem 1.5rem; border: none; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 0.85rem; font-weight: bold; margin: 0 0.25rem; }
+  .btn-order { background: #74b9ff; color: #0a0a0f; }
+  .btn-poll { background: #ffd93d; color: #0a0a0f; }
+  .btn-auto { background: #4ecdc4; color: #0a0a0f; }
+  .btn:hover { opacity: 0.9; }
+
+  .slider-area { text-align: center; margin: 1rem 0; }
+  .slider-area label { font-size: 0.8rem; color: #888; }
+  input[type=range] { width: 200px; margin: 0 0.5rem; }
+  .slider-value { font-weight: bold; color: #ffd93d; }
+
+  .metrics { display: flex; justify-content: center; gap: 2rem; margin: 1.5rem 0; }
+  .metric { text-align: center; }
+  .metric .label { font-size: 0.65rem; color: #888; text-transform: uppercase; }
+  .metric .value { font-size: 1.3rem; font-weight: bold; }
+</style>
+</head>
+<body>
+
+<h1>Chapter 03: Polling Publisher</h1>
+<p class="subtitle">Outbox → Poll → Broker → Consumers</p>
+
+<div class="metrics">
+  <div class="metric"><div class="label">Orders Written</div><div class="value" style="color:#74b9ff" id="m-written">0</div></div>
+  <div class="metric"><div class="label">Outbox Pending</div><div class="value" style="color:#ffd93d" id="m-pending">0</div></div>
+  <div class="metric"><div class="label">Published</div><div class="value" style="color:#4ecdc4" id="m-published">0</div></div>
+  <div class="metric"><div class="label">Consumed</div><div class="value" style="color:#a29bfe" id="m-consumed">0</div></div>
+  <div class="metric"><div class="label">Avg Latency</div><div class="value" style="color:#ffd93d" id="m-latency">—</div></div>
+  <div class="metric"><div class="label">Poll Cycles</div><div class="value" style="color:#888" id="m-polls">0</div></div>
+</div>
+
+<div class="pipeline">
+  <div class="stage">
+    <div class="stage-title c-blue">Orders Table</div>
+    <div id="orders-list"></div>
+  </div>
+  <div class="arrow">→</div>
+  <div class="stage">
+    <div class="stage-title c-yellow">Outbox Table</div>
+    <div id="outbox-list"></div>
+  </div>
+  <div class="arrow" id="poll-arrow">→</div>
+  <div class="stage">
+    <div class="stage-title c-green">Broker</div>
+    <div id="broker-list"></div>
+  </div>
+  <div class="arrow">→</div>
+  <div class="stage">
+    <div class="stage-title c-purple">Consumers</div>
+    <div id="consumer-list"></div>
+  </div>
+</div>
+
+<div class="controls">
+  <button class="btn btn-order" onclick="addOrders(10)">+ 10 Orders</button>
+  <button class="btn btn-poll" onclick="pollOnce()">Poll Now</button>
+  <button class="btn btn-auto" onclick="toggleAuto()" id="btn-auto">Start Auto-Poll</button>
+</div>
+
+<div class="slider-area">
+  <label>Poll interval: <span class="slider-value" id="interval-val">500ms</span></label><br>
+  <input type="range" min="50" max="2000" step="50" value="500" oninput="updateInterval(this.value)">
+</div>
+
+<script>
+let orderCount = 0, publishedCount = 0, consumedCount = 0, pollCount = 0;
+let pendingEvents = [];
+let autoInterval = null;
+let pollIntervalMs = 500;
+let latencies = [];
+const MAX_ROWS = 12;
+
+function addOrders(n) {
+  for (let i = 0; i < n; i++) {
+    orderCount++;
+    const id = 'ORD-' + String(orderCount).padStart(4, '0');
+    const t = Date.now();
+    addRow('orders-list', id, 'saved', 'c-blue');
+    addRow('outbox-list', id, 'pending', 'pending');
+    pendingEvents.push({ id, time: t });
+  }
+  updateMetrics();
+}
+
+function pollOnce() {
+  pollCount++;
+  document.getElementById('poll-arrow').classList.add('pulse');
+  setTimeout(() => document.getElementById('poll-arrow').classList.remove('pulse'), 500);
+
+  const batch = pendingEvents.splice(0, 50);
+  for (const ev of batch) {
+    publishedCount++;
+    consumedCount++;
+    const latency = Date.now() - ev.time;
+    latencies.push(latency);
+    updateOutboxRow(ev.id);
+    addRow('broker-list', ev.id, latency + 'ms', 'published');
+    addRow('consumer-list', ev.id, 'billing ✓ kitchen ✓', 'received');
+  }
+  updateMetrics();
+}
+
+function updateOutboxRow(id) {
+  const list = document.getElementById('outbox-list');
+  for (const row of list.children) {
+    if (row.querySelector('.row-id')?.textContent === id) {
+      row.querySelector('.row-status').textContent = 'published';
+      row.querySelector('.row-status').className = 'row-status published';
+    }
+  }
+}
+
+function toggleAuto() {
+  const btn = document.getElementById('btn-auto');
+  if (autoInterval) {
+    clearInterval(autoInterval);
+    autoInterval = null;
+    btn.textContent = 'Start Auto-Poll';
+    btn.style.background = '#4ecdc4';
+  } else {
+    autoInterval = setInterval(pollOnce, pollIntervalMs);
+    btn.textContent = 'Stop Auto-Poll';
+    btn.style.background = '#ff6b6b';
+  }
+}
+
+function updateInterval(val) {
+  pollIntervalMs = parseInt(val);
+  document.getElementById('interval-val').textContent = val + 'ms';
+  if (autoInterval) {
+    clearInterval(autoInterval);
+    autoInterval = setInterval(pollOnce, pollIntervalMs);
+  }
+}
+
+function addRow(containerId, id, status, cls) {
+  const c = document.getElementById(containerId);
+  const row = document.createElement('div');
+  row.className = 'stage-row';
+  row.innerHTML = `<span class="row-id">${id}</span><span class="row-status ${cls}">${status}</span>`;
+  c.appendChild(row);
+  while (c.children.length > MAX_ROWS) c.removeChild(c.firstChild);
+}
+
+function updateMetrics() {
+  document.getElementById('m-written').textContent = orderCount;
+  document.getElementById('m-pending').textContent = pendingEvents.length;
+  document.getElementById('m-published').textContent = publishedCount;
+  document.getElementById('m-consumed').textContent = consumedCount;
+  document.getElementById('m-polls').textContent = pollCount;
+  if (latencies.length > 0) {
+    const avg = latencies.reduce((a, b) => a + b, 0) / latencies.length;
+    document.getElementById('m-latency').textContent = Math.round(avg) + 'ms';
+  }
+}
+</script>
+</body>
+</html>
