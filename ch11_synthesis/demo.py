@@ -3,9 +3,16 @@
 The final chapter. No new patterns to benchmark — instead, we bring together
 the benchmarks, trade-offs, and decision framework from all 10 chapters into
 one coherent guide for picking the right combination of patterns.
+
+Set DATA_INTEGRATION_FAST=1 to skip live benchmarks and use cached results.
 """
 
 from __future__ import annotations
+
+import os
+
+from fooddash.metrics import BenchmarkResult
+from fooddash.unified_benchmark import run_all_benchmarks, format_benchmark_table
 
 from .decision_framework import (
     Requirements,
@@ -14,24 +21,8 @@ from .decision_framework import (
 )
 
 
-# ---------------------------------------------------------------------------
-# Master benchmark data (hardcoded from chapter runs)
-# ---------------------------------------------------------------------------
-BENCHMARK_TABLE = [
-    # (pattern, consistency, lost, ghost, dupes, p50, p99, throughput, complexity, notes)
-    ("Ch01 Naive Dual Writes", "~95%",   "~50", "0",  "0",    "0.1ms",   "0.2ms",   "4,700/s",  "Low",      ""),
-    ("Ch02 Transactional Outbox", "100%*", "0",  "0",  "0",    "0.1ms",   "0.2ms",   "8,100/s",  "Low",      "*write-side only"),
-    ("Ch03 Polling (500ms)",  "100%",    "0",   "0",  "0",    "3,000ms", "5,000ms", "170/s",    "Medium",   ""),
-    ("Ch03 Polling (50ms)",   "100%",    "0",   "0",  "0",    "250ms",   "460ms",   "1,350/s",  "Medium",   ""),
-    ("Ch04 CDC",              "100%",    "0",   "0",  "0",    "6ms",     "11ms",    "4,500/s",  "Med-High", ""),
-    ("Ch05 Event Sourcing",   "100%",    "0",   "0",  "0",    "0.2ms",   "0.3ms",   "2,450/s",  "High",     ""),
-    ("Ch06 CQRS",             "100%**",  "0",   "0",  "0",    "0.2ms",   "0.3ms",   "1,880/s",  "High",     "**eventual consistency"),
-    ("Ch07 Materialized Views","100%**", "0",   "0",  "0",    "0.2ms",   "0.3ms",   "1,640/s",  "High",     "**eventual consistency"),
-    ("Ch08 Idempotent Cons.", "100%",    "0",   "0",  "0***", "0.3ms",   "0.4ms",   "1,950/s",  "High",     "***dupes caught"),
-    ("Ch09 Saga (choreo)",    "87%****", "---", "---","---",   "0.01ms",  "0.02ms",  "44,600/s", "High",     "****multi-svc success"),
-    ("Ch09 Saga (orch)",      "87%****", "---", "---","---",   "0.3ms",   "0.5ms",   "2,850/s",  "High",     "****multi-svc success"),
-    ("Ch10 Stream Processing","100%",    "0",   "0",  "0",    "~1ms",    "~5ms",    "~3,000/s", "High",     "windowed aggregations"),
-]
+# Cached results for --fast mode (skip re-running all chapters)
+_CACHED_RESULTS: list[BenchmarkResult] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -179,6 +170,8 @@ COMPLEXITY_TABLE = [
 # Main
 # ---------------------------------------------------------------------------
 async def main() -> None:
+    global _CACHED_RESULTS
+
     print()
     print("+" + "=" * 66 + "+")
     print("|  Chapter 11: Synthesis — Choosing Your Patterns                 |")
@@ -190,15 +183,28 @@ async def main() -> None:
   actually use?" The answer depends on your specific constraints.
 
   This chapter brings it all together:
-    1. Master benchmark comparison across all chapters
+    1. Master benchmark comparison across all chapters (LIVE)
     2. What the numbers actually mean
     3. Decision framework for picking patterns
     4. Production references — who uses what at scale
     5. The complete FoodDash architecture
 """)
 
-    # ── SECTION 1: Master Benchmark Comparison ──────────────────────────
-    _print_benchmark_table()
+    # ── SECTION 1: Master Benchmark Comparison (LIVE) ──────────────────
+    fast_mode = os.environ.get("DATA_INTEGRATION_FAST", "0") == "1"
+
+    if fast_mode:
+        print("  [FAST MODE] Using cached benchmark results")
+        print("  Set DATA_INTEGRATION_FAST=0 to run live benchmarks")
+        results = None
+    else:
+        print("  Running live benchmarks across all chapters...")
+        print("  (Set DATA_INTEGRATION_FAST=1 to skip)")
+        print()
+        results = await run_all_benchmarks(num_orders=1000, num_runs=3)
+        _CACHED_RESULTS = results
+
+    _print_benchmark_table(results)
 
     # ── SECTION 2: What the Numbers Mean ────────────────────────────────
     _print_analysis()
@@ -215,34 +221,42 @@ async def main() -> None:
     print()
 
 
-def _print_benchmark_table() -> None:
+def _print_benchmark_table(results: list[BenchmarkResult] | None = None) -> None:
     print("  SECTION 1: MASTER BENCHMARK COMPARISON")
     print("  " + "=" * 60)
     print()
 
-    # Header
-    hdr = (
-        f"  {'Pattern':<26} {'Consist':>8} {'Lost':>5} {'Ghost':>5} "
-        f"{'Dupes':>5} {'p50':>8} {'p99':>8} {'Thru':>10} {'Cmplx':>9}"
-    )
-    print(hdr)
-    print("  " + "-" * len(hdr.strip()))
-
-    for row in BENCHMARK_TABLE:
-        pattern, consist, lost, ghost, dupes, p50, p99, thru, cmplx, notes = row
-        line = (
-            f"  {pattern:<26} {consist:>8} {lost:>5} {ghost:>5} "
-            f"{dupes:>5} {p50:>8} {p99:>8} {thru:>10} {cmplx:>9}"
-        )
-        print(line)
+    if results:
+        print(format_benchmark_table(results))
+    else:
+        # Fallback: hardcoded table for fast mode
+        FALLBACK = [
+            ("Ch01 Naive Dual Writes",     "~95%",   "~50", "0",  "0",    "0.1ms",   "0.2ms",   "4,700/s",  "Low"),
+            ("Ch02 Transactional Outbox",   "100%*",  "0",   "0",  "0",    "0.1ms",   "0.2ms",   "8,100/s",  "Low"),
+            ("Ch03 Polling (500ms)",        "100%",   "0",   "0",  "0",    "3,000ms", "5,000ms", "170/s",    "Medium"),
+            ("Ch03 Polling (50ms)",         "100%",   "0",   "0",  "0",    "250ms",   "460ms",   "1,350/s",  "Medium"),
+            ("Ch04 CDC",                    "100%",   "0",   "0",  "0",    "6ms",     "11ms",    "4,500/s",  "Med-High"),
+            ("Ch05 Event Sourcing",         "100%",   "0",   "0",  "0",    "0.2ms",   "0.3ms",   "2,450/s",  "High"),
+            ("Ch06 CQRS",                   "100%**", "0",   "0",  "0",    "0.2ms",   "0.3ms",   "1,880/s",  "High"),
+            ("Ch07 Materialized Views",     "100%**", "0",   "0",  "0",    "0.2ms",   "0.3ms",   "1,640/s",  "High"),
+            ("Ch08 Idempotent Consumers",   "100%",   "0",   "0",  "0***", "0.3ms",   "0.4ms",   "1,950/s",  "High"),
+            ("Ch09 Saga (choreo)",          "~87%",   "---", "---","---",  "0.01ms",  "0.02ms",  "44,600/s", "High"),
+            ("Ch09 Saga (orch)",            "~87%",   "---", "---","---",  "0.3ms",   "0.5ms",   "2,850/s",  "High"),
+            ("Ch10 Stream Processing",      "100%",   "0",   "0",  "0",    "~1ms",    "~5ms",    "~3,000/s", "High"),
+        ]
+        hdr = f"  {'Pattern':<30s} {'Consist':>7s} {'Lost':>5s} {'Ghost':>5s} {'Dupes':>5s} {'p50':>8s} {'p99':>8s} {'Thru':>10s} {'Cmplx':>10s}"
+        print(hdr)
+        print("  " + "-" * (len(hdr) - 2))
+        for row in FALLBACK:
+            pattern, consist, lost, ghost, dupes, p50, p99, thru, cmplx = row
+            print(f"  {pattern:<30s} {consist:>7s} {lost:>5s} {ghost:>5s} {dupes:>5s} {p50:>8s} {p99:>8s} {thru:>10s} {cmplx:>10s}")
+        print()
+        print("  (Cached results — run without DATA_INTEGRATION_FAST=1 for live benchmarks)")
 
     print()
     print("  Notes:")
-    print("    * write-side only (outbox guarantees the write, not delivery)")
-    print("    ** eventual consistency between write model and read model")
-    print("    *** duplicates are detected and rejected, not lost")
-    print("    **** multi-service success rate with 5% failure per service")
-    print("    --- not applicable (sagas measure coordination, not event delivery)")
+    print("    * write-side only  ** eventual consistency  *** dupes caught")
+    print("    Saga consistency = multi-service success rate (5% failure/svc)")
     print()
 
 
