@@ -1,0 +1,16 @@
+{
+  "name": "fooddash-orders-connector",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "database.hostname": "postgres",
+    "database.port": "5432",
+    "database.user": "fooddash",
+    "database.password": "fooddash",
+    "database.dbname": "fooddash",
+    "topic.prefix": "fooddash",
+    "table.include.list": "public.orders",
+    "plugin.name": "pgoutput",
+    "slot.name": "fooddash_slot",
+    "publication.name": "fooddash_pub"
+  }
+}
