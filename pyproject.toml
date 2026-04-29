@@ -38,6 +38,7 @@ packages = [
     "ch09_saga_pattern",
     "ch10_stream_processing",
     "ch11_synthesis",
+    "hardening",
 ]
 
 [tool.pytest.ini_options]

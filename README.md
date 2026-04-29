@@ -29,6 +29,40 @@ These patterns sit at the intersection of storage, messaging, and consistency.
 | [Ch10](ch10_stream_processing/) | Stream Processing | Real-time windowing, joins, aggregations |
 | [Ch11](ch11_synthesis/) | Synthesis | Decision framework + master benchmark comparison |
 
+## Production Hardening
+
+The chapters teach the patterns. These modules teach what breaks in production:
+
+| Module | Topic | Extends | Key Insight |
+|---|---|---|---|
+| [Snapshots](hardening/snapshots/) | Snapshot-accelerated aggregate loading | Ch05 | O(1) load instead of O(n) replay |
+| [Dead Letter Queue](hardening/dead_letter_queue/) | Poison message handling | Ch08 | Quarantine bad events, keep pipeline running |
+| [Schema Evolution](hardening/schema_evolution/) | Versioned events + upcasters | Ch05 | Transform old events on read, never migrate the store |
+| [Exactly-Once](hardening/exactly_once/) | Exactly-once processing semantics | Ch08 | Idempotent producer + transactional consumer |
+| [Backpressure](hardening/backpressure/) | Flow control + load shedding | Ch10 | Bounded queues prevent OOM under load |
+
+```bash
+uv run python -m hardening              # run all five
+uv run python -m hardening.snapshots    # run one
+```
+
+## Production Demos (Docker)
+
+Real infrastructure implementations comparing simulation to production:
+
+| Demo | Infrastructure | Mirrors |
+|---|---|---|
+| [CDC Debezium](production/cdc-debezium/) | PostgreSQL + Kafka + Debezium | Ch04 |
+| [Outbox Kafka Connect](production/outbox-kafka-connect/) | PostgreSQL + Kafka Connect + Outbox SMT | Ch02+Ch03 |
+| [Saga Temporal](production/saga-temporal/) | Temporal server + UI | Ch09 |
+| [Streaming Kafka](production/streaming-kafka/) | Kafka + consumer groups | Ch10 |
+
+```bash
+cd production/cdc-debezium && ./scripts/run-demo.sh
+```
+
+Requires Docker. Install production deps: `uv sync --group production`
+
 ## The Trade-off Story
 
 Every chapter runs the **same benchmark** (1000 orders, 5% failure rate, 3 consumers) and measures the same metrics: consistency rate, lost events, ghost events, duplicates, latency percentiles, and throughput. The numbers tell the story:
@@ -51,8 +85,8 @@ uv run python -m ch00_dual_write_problem
 uv run python -m ch01_naive_dual_writes
 # ... etc
 
-# Run with visualization
-uv run python -m ch01_naive_dual_writes --visual
+# Open visualizations (standalone HTML — no server needed)
+open ch01_naive_dual_writes/visual.html
 ```
 
 ## Tech Stack
