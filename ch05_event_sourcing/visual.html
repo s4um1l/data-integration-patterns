@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ch05: Event Sourcing</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'SF Mono', 'Fira Code', monospace; background: #0a0a0f; color: #e0e0e0; min-height: 100vh; padding: 2rem; }
+  h1 { text-align: center; color: #a29bfe; margin-bottom: 0.25rem; font-size: 1.4rem; }
+  .subtitle { text-align: center; color: #888; margin-bottom: 2rem; font-size: 0.85rem; }
+
+  .layout { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; max-width: 1100px; margin: 0 auto 2rem; }
+  .panel { background: #111122; border: 1px solid #222; border-radius: 8px; padding: 1rem; min-height: 400px; }
+  .panel-title { font-size: 0.9rem; font-weight: bold; margin-bottom: 0.75rem; padding-bottom: 0.5rem; border-bottom: 1px solid #333; }
+
+  .event-log { max-height: 380px; overflow-y: auto; }
+  .event-row { font-size: 0.72rem; padding: 0.3rem 0.5rem; margin: 0.15rem 0; border-radius: 3px; display: flex; justify-content: space-between; animation: slideIn 0.3s; }
+  @keyframes slideIn { from { opacity: 0; transform: translateX(-10px); } }
+  .event-row.placed { background: #1a2a1a; color: #4ecdc4; border-left: 3px solid #4ecdc4; }
+  .event-row.confirmed { background: #1a1a2a; color: #74b9ff; border-left: 3px solid #74b9ff; }
+  .event-row.payment { background: #2a2a1a; color: #ffd93d; border-left: 3px solid #ffd93d; }
+  .event-row.kitchen { background: #2a1a2a; color: #fd79a8; border-left: 3px solid #fd79a8; }
+  .event-row.delivered { background: #1a2a2a; color: #55efc4; border-left: 3px solid #55efc4; }
+  .event-row.cancelled { background: #2a1a1a; color: #ff6b6b; border-left: 3px solid #ff6b6b; }
+  .event-row .version { color: #888; font-size: 0.65rem; }
+
+  .state-card { background: #0d0d1a; border: 1px solid #333; border-radius: 6px; padding: 0.75rem; margin-bottom: 0.5rem; font-size: 0.75rem; transition: all 0.3s; }
+  .state-card.updating { border-color: #a29bfe; box-shadow: 0 0 10px rgba(162, 155, 254, 0.3); }
+  .state-card .order-id { color: #74b9ff; font-weight: bold; }
+  .state-card .status { padding: 0.15rem 0.5rem; border-radius: 3px; font-size: 0.7rem; font-weight: bold; display: inline-block; }
+  .status-placed { background: #1a2a1a; color: #4ecdc4; }
+  .status-confirmed { background: #1a1a2a; color: #74b9ff; }
+  .status-preparing { background: #2a1a2a; color: #fd79a8; }
+  .status-delivered { background: #1a2a2a; color: #55efc4; }
+  .status-cancelled { background: #2a1a1a; color: #ff6b6b; }
+  .state-card .ver { color: #666; float: right; }
+
+  .metrics { display: flex; justify-content: center; gap: 2rem; margin: 1.5rem 0; }
+  .metric { text-align: center; }
+  .metric .label { font-size: 0.65rem; color: #888; text-transform: uppercase; }
+  .metric .value { font-size: 1.3rem; font-weight: bold; }
+
+  .controls { text-align: center; margin: 1.5rem 0; }
+  .btn { padding: 0.6rem 1.5rem; border: none; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 0.85rem; font-weight: bold; margin: 0 0.25rem; transition: opacity 0.2s; }
+  .btn:hover { opacity: 0.85; }
+  .btn-place { background: #4ecdc4; color: #0a0a0f; }
+  .btn-lifecycle { background: #74b9ff; color: #0a0a0f; }
+  .btn-replay { background: #a29bfe; color: #0a0a0f; }
+  .btn-burst { background: #ffd93d; color: #0a0a0f; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .note { max-width: 1100px; margin: 2rem auto; padding: 1rem; background: #111; border-left: 3px solid #a29bfe; border-radius: 0 6px 6px 0; font-size: 0.8rem; color: #aaa; line-height: 1.5; }
+
+  .replay-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(10,10,15,0.85); z-index: 100; justify-content: center; align-items: center; flex-direction: column; }
+  .replay-overlay.active { display: flex; }
+  .replay-text { color: #a29bfe; font-size: 1.2rem; margin-bottom: 1rem; }
+  .replay-progress { width: 300px; height: 6px; background: #222; border-radius: 3px; overflow: hidden; }
+  .replay-bar { height: 100%; background: #a29bfe; width: 0%; transition: width 0.1s; }
+</style>
+</head>
+<body>
+
+<h1>Chapter 05: Event Sourcing</h1>
+<p class="subtitle">Events are the source of truth. State is derived by replaying them.</p>
+
+<div class="metrics">
+  <div class="metric"><div class="label">Events Stored</div><div class="value" style="color:#a29bfe" id="m-events">0</div></div>
+  <div class="metric"><div class="label">Streams</div><div class="value" style="color:#74b9ff" id="m-streams">0</div></div>
+  <div class="metric"><div class="label">Consistency</div><div class="value" style="color:#4ecdc4" id="m-consistency">100%</div></div>
+  <div class="metric"><div class="label">Max Version</div><div class="value" style="color:#ffd93d" id="m-version">0</div></div>
+</div>
+
+<div class="layout">
+  <div class="panel">
+    <div class="panel-title" style="color:#a29bfe">Event Log (append-only, immutable)</div>
+    <div class="event-log" id="event-log"></div>
+  </div>
+  <div class="panel">
+    <div class="panel-title" style="color:#74b9ff">Derived State (rebuilt from events)</div>
+    <div id="state-panel" style="max-height:380px;overflow-y:auto"></div>
+  </div>
+</div>
+
+<div class="controls">
+  <button class="btn btn-place" onclick="placeOrder()">Place Order</button>
+  <button class="btn btn-lifecycle" onclick="advanceRandom()">Advance Order</button>
+  <button class="btn btn-burst" onclick="burstOrders()">Burst: 10 Orders</button>
+  <button class="btn btn-replay" onclick="replayAll()" id="btn-replay">Replay From Scratch</button>
+</div>
+
+<div class="replay-overlay" id="replay-overlay">
+  <div class="replay-text" id="replay-text">Replaying events...</div>
+  <div class="replay-progress"><div class="replay-bar" id="replay-bar"></div></div>
+</div>
+
+<div class="note">
+  <strong>Key insight:</strong> The event log on the left is the ONLY data store. The state on the
+  right is derived — it can be destroyed and rebuilt at any time by replaying the events. Click
+  "Replay From Scratch" to see this in action: state is cleared, then events are replayed one by
+  one to reconstruct current state. This is why consistency is always 100% — there is no
+  synchronization problem because events ARE the data.
+</div>
+
+<script>
+// ── Data model ─────────────────────────────────────────────────
+let globalPosition = 0;
+let eventLog = [];
+let streams = {};  // streamId -> { events: [], version: 0 }
+let orderCounter = 0;
+
+const LIFECYCLE = [
+  { type: 'order_placed',      label: 'OrderPlaced',      cls: 'placed',    status: 'PLACED' },
+  { type: 'order_confirmed',   label: 'OrderConfirmed',   cls: 'confirmed', status: 'CONFIRMED' },
+  { type: 'kitchen_started',   label: 'KitchenStarted',   cls: 'kitchen',   status: 'PREPARING' },
+  { type: 'order_delivered',   label: 'OrderDelivered',   cls: 'delivered', status: 'DELIVERED' },
+];
+
+// ── Event store operations ─────────────────────────────────────
+function appendEvent(streamId, eventType, label, cls, status) {
+  globalPosition++;
+  const stream = streams[streamId];
+  stream.version++;
+
+  const event = {
+    pos: globalPosition,
+    streamId,
+    version: stream.version,
+    type: eventType,
+    label,
+    cls,
+    status,
+    timestamp: new Date().toISOString().slice(11, 23),
+  };
+
+  eventLog.push(event);
+  stream.events.push(event);
+  return event;
+}
+
+// ── UI rendering ───────────────────────────────────────────────
+function addEventRow(event, container) {
+  const el = container || document.getElementById('event-log');
+  const row = document.createElement('div');
+  row.className = 'event-row ' + event.cls;
+  row.innerHTML = `<span>#${event.pos} ${event.label} <span style="color:#555">${event.streamId}</span></span><span class="version">v${event.version} ${event.timestamp}</span>`;
+  el.appendChild(row);
+  el.scrollTop = el.scrollHeight;
+}
+
+function renderState() {
+  const panel = document.getElementById('state-panel');
+  panel.innerHTML = '';
+  const ids = Object.keys(streams).reverse();
+  for (const id of ids) {
+    const s = streams[id];
+    if (s.events.length === 0) continue;
+    const last = s.events[s.events.length - 1];
+    const card = document.createElement('div');
+    card.className = 'state-card';
+    card.id = 'card-' + id;
+    const statusCls = 'status-' + last.status.toLowerCase();
+    card.innerHTML = `<span class="order-id">${id}</span> <span class="ver">v${s.version}</span><br><span class="status ${statusCls}">${last.status}</span> <span style="color:#666;font-size:0.65rem;margin-left:0.5rem">${s.events.length} events</span>`;
+    panel.appendChild(card);
+  }
+}
+
+function highlightCard(id) {
+  const card = document.getElementById('card-' + id);
+  if (card) {
+    card.classList.add('updating');
+    setTimeout(() => card.classList.remove('updating'), 600);
+  }
+}
+
+function updateMetrics() {
+  document.getElementById('m-events').textContent = eventLog.length;
+  document.getElementById('m-streams').textContent = Object.keys(streams).length;
+  document.getElementById('m-consistency').textContent = '100%';
+  let maxV = 0;
+  for (const s of Object.values(streams)) { if (s.version > maxV) maxV = s.version; }
+  document.getElementById('m-version').textContent = maxV;
+}
+
+// ── Actions ────────────────────────────────────────────────────
+function placeOrder() {
+  orderCounter++;
+  const id = 'ORD-' + String(orderCounter).padStart(4, '0');
+  streams[id] = { events: [], version: 0 };
+
+  const lc = LIFECYCLE[0];
+  const event = appendEvent(id, lc.type, lc.label, lc.cls, lc.status);
+  addEventRow(event);
+  renderState();
+  highlightCard(id);
+  updateMetrics();
+}
+
+function advanceRandom() {
+  // Find an order that can be advanced
+  const advanceable = Object.entries(streams).filter(([_, s]) => {
+    return s.events.length > 0 && s.events.length < LIFECYCLE.length;
+  });
+  if (!advanceable.length) return;
+
+  const [id, stream] = advanceable[Math.floor(Math.random() * advanceable.length)];
+  const nextStep = LIFECYCLE[stream.events.length];
+  const event = appendEvent(id, nextStep.type, nextStep.label, nextStep.cls, nextStep.status);
+  addEventRow(event);
+  renderState();
+  highlightCard(id);
+  updateMetrics();
+}
+
+function burstOrders() {
+  for (let i = 0; i < 10; i++) {
+    setTimeout(() => {
+      placeOrder();
+      // Also advance a random existing order
+      if (i > 2) setTimeout(() => advanceRandom(), 30);
+    }, i * 80);
+  }
+}
+
+async function replayAll() {
+  const overlay = document.getElementById('replay-overlay');
+  const bar = document.getElementById('replay-bar');
+  const text = document.getElementById('replay-text');
+  const btn = document.getElementById('btn-replay');
+
+  btn.disabled = true;
+  overlay.classList.add('active');
+
+  // Clear derived state
+  for (const id of Object.keys(streams)) {
+    streams[id].version = 0;
+    streams[id].events = [];
+  }
+  document.getElementById('state-panel').innerHTML = '';
+  document.getElementById('event-log').innerHTML = '';
+  bar.style.width = '0%';
+  text.textContent = `Replaying ${eventLog.length} events...`;
+
+  // Save events and rebuild
+  const saved = [...eventLog];
+
+  // Reset streams
+  streams = {};
+  for (const ev of saved) {
+    if (!streams[ev.streamId]) streams[ev.streamId] = { events: [], version: 0 };
+  }
+
+  // Replay one by one with animation
+  for (let i = 0; i < saved.length; i++) {
+    const ev = saved[i];
+    streams[ev.streamId].version++;
+    streams[ev.streamId].events.push(ev);
+
+    addEventRow(ev);
+    renderState();
+    highlightCard(ev.streamId);
+
+    const pct = ((i + 1) / saved.length) * 100;
+    bar.style.width = pct + '%';
+    text.textContent = `Replaying event ${i + 1} / ${saved.length}`;
+
+    // Speed: fast for many events, slower for few
+    const delay = saved.length > 50 ? 15 : saved.length > 20 ? 40 : 80;
+    await new Promise(r => setTimeout(r, delay));
+  }
+
+  text.textContent = `Replay complete: ${saved.length} events, ${Object.keys(streams).length} orders rebuilt`;
+  updateMetrics();
+
+  setTimeout(() => {
+    overlay.classList.remove('active');
+    btn.disabled = false;
+  }, 1200);
+}
+</script>
+</body>
+</html>

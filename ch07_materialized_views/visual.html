@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ch07: Materialized Views</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'SF Mono', 'Fira Code', monospace; background: #0a0a0f; color: #e0e0e0; min-height: 100vh; padding: 1.5rem; }
+  h1 { text-align: center; color: #a29bfe; margin-bottom: 0.25rem; font-size: 1.3rem; }
+  .subtitle { text-align: center; color: #888; margin-bottom: 1.5rem; font-size: 0.8rem; }
+
+  .metrics-bar { display: flex; justify-content: center; gap: 2.5rem; margin-bottom: 1.5rem; }
+  .metric { text-align: center; }
+  .metric .label { font-size: 0.6rem; color: #666; text-transform: uppercase; letter-spacing: 0.05em; }
+  .metric .value { font-size: 1.2rem; font-weight: bold; }
+
+  .stream-panel { background: #111122; border: 1px solid #222; border-radius: 8px; padding: 0.75rem; margin-bottom: 1.5rem; max-width: 1200px; margin-left: auto; margin-right: auto; }
+  .stream-panel .panel-title { font-size: 0.8rem; color: #a29bfe; font-weight: bold; margin-bottom: 0.5rem; padding-bottom: 0.4rem; border-bottom: 1px solid #222; }
+  .stream-scroll { display: flex; gap: 0.3rem; overflow-x: auto; padding: 0.3rem 0; min-height: 32px; }
+  .stream-event { font-size: 0.6rem; padding: 0.2rem 0.5rem; border-radius: 3px; white-space: nowrap; flex-shrink: 0; animation: popIn 0.25s; }
+  @keyframes popIn { from { opacity: 0; transform: scale(0.8); } }
+  .ev-placed { background: #1a2a1a; color: #4ecdc4; }
+  .ev-confirmed { background: #1a1a2a; color: #74b9ff; }
+  .ev-kitchen { background: #2a1a2a; color: #fd79a8; }
+  .ev-picked_up { background: #2a2a1a; color: #ffd93d; }
+  .ev-delivered { background: #1a2a2a; color: #55efc4; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 1rem; max-width: 1200px; margin: 0 auto 1.5rem; }
+  .card { background: #111122; border: 1px solid #222; border-radius: 8px; padding: 1rem; min-height: 220px; }
+  .card-title { font-size: 0.8rem; font-weight: bold; margin-bottom: 0.75rem; padding-bottom: 0.4rem; border-bottom: 1px solid #222; display: flex; justify-content: space-between; align-items: center; }
+  .card-title .count { font-size: 0.65rem; color: #666; font-weight: normal; }
+
+  /* Orders by Status — pie chart with CSS conic gradient */
+  .pie-container { display: flex; align-items: center; gap: 1rem; }
+  .pie { width: 120px; height: 120px; border-radius: 50%; margin: 0 auto; transition: background 0.3s; }
+  .pie-legend { font-size: 0.7rem; }
+  .pie-legend-item { display: flex; align-items: center; gap: 0.4rem; margin: 0.25rem 0; }
+  .pie-legend-swatch { width: 10px; height: 10px; border-radius: 2px; }
+
+  /* Restaurant Revenue — bar chart */
+  .bar-chart { display: flex; flex-direction: column; gap: 0.3rem; }
+  .bar-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.65rem; }
+  .bar-label { width: 70px; text-align: right; color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar-track { flex: 1; height: 16px; background: #0d0d1a; border-radius: 3px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 3px; transition: width 0.4s; min-width: 2px; }
+  .bar-value { width: 50px; font-size: 0.6rem; color: #888; }
+
+  /* Hourly Volume — timeline */
+  .timeline { display: flex; align-items: flex-end; gap: 2px; height: 100px; padding-top: 0.5rem; }
+  .timeline-bar { flex: 1; min-width: 16px; background: #6c5ce7; border-radius: 3px 3px 0 0; transition: height 0.4s; position: relative; }
+  .timeline-bar:hover { background: #a29bfe; }
+  .timeline-bar .tip { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); background: #222; color: #ddd; font-size: 0.55rem; padding: 0.15rem 0.3rem; border-radius: 3px; white-space: nowrap; display: none; }
+  .timeline-bar:hover .tip { display: block; }
+  .timeline-labels { display: flex; gap: 2px; margin-top: 0.2rem; }
+  .timeline-labels span { flex: 1; min-width: 16px; text-align: center; font-size: 0.5rem; color: #555; }
+
+  /* Top Customers */
+  .customer-list { font-size: 0.7rem; }
+  .customer-row { display: flex; justify-content: space-between; padding: 0.3rem 0; border-bottom: 1px solid #1a1a2a; }
+  .customer-row .id { color: #74b9ff; }
+  .customer-row .amount { color: #55efc4; }
+
+  .controls { text-align: center; margin: 1.5rem 0; }
+  .btn { padding: 0.5rem 1.2rem; border: none; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 0.8rem; font-weight: bold; margin: 0 0.2rem; transition: opacity 0.2s; }
+  .btn:hover { opacity: 0.85; }
+  .btn:disabled { opacity: 0.3; cursor: not-allowed; }
+  .btn-place { background: #4ecdc4; color: #0a0a0f; }
+  .btn-advance { background: #74b9ff; color: #0a0a0f; }
+  .btn-burst { background: #ffd93d; color: #0a0a0f; }
+  .btn-rebuild { background: #a29bfe; color: #0a0a0f; }
+  .btn-new { background: #fd79a8; color: #0a0a0f; }
+
+  .note { max-width: 1200px; margin: 1.5rem auto; padding: 0.75rem; background: #111; border-left: 3px solid #a29bfe; border-radius: 0 6px 6px 0; font-size: 0.75rem; color: #aaa; line-height: 1.5; }
+
+  .rebuild-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(10,10,15,0.9); z-index: 100; justify-content: center; align-items: center; flex-direction: column; }
+  .rebuild-overlay.active { display: flex; }
+  .rebuild-text { color: #a29bfe; font-size: 1rem; margin-bottom: 0.75rem; }
+  .rebuild-progress { width: 300px; height: 5px; background: #222; border-radius: 3px; overflow: hidden; }
+  .rebuild-bar { height: 100%; background: #a29bfe; width: 0%; transition: width 0.05s; }
+</style>
+</head>
+<body>
+
+<h1>Chapter 07: Materialized Views</h1>
+<p class="subtitle">One event stream, multiple read models. Each projection builds its own query-optimized view.</p>
+
+<div class="metrics-bar">
+  <div class="metric"><div class="label">Events</div><div class="value" style="color:#a29bfe" id="m-events">0</div></div>
+  <div class="metric"><div class="label">Orders</div><div class="value" style="color:#74b9ff" id="m-orders">0</div></div>
+  <div class="metric"><div class="label">Projections</div><div class="value" style="color:#4ecdc4" id="m-projections">4</div></div>
+  <div class="metric"><div class="label">Proj. Lag</div><div class="value" style="color:#ffd93d" id="m-lag">0ms</div></div>
+</div>
+
+<div class="stream-panel">
+  <div class="panel-title">Event Stream (append-only)</div>
+  <div class="stream-scroll" id="event-stream"></div>
+</div>
+
+<div class="cards">
+  <!-- Orders by Status -->
+  <div class="card">
+    <div class="card-title" style="color:#4ecdc4">Orders by Status <span class="count" id="status-count">0 events</span></div>
+    <div class="pie-container">
+      <div class="pie" id="status-pie"></div>
+      <div class="pie-legend" id="status-legend"></div>
+    </div>
+  </div>
+
+  <!-- Restaurant Revenue -->
+  <div class="card">
+    <div class="card-title" style="color:#fd79a8">Restaurant Revenue <span class="count" id="restaurant-count">0 restaurants</span></div>
+    <div class="bar-chart" id="restaurant-bars"></div>
+  </div>
+
+  <!-- Hourly Volume -->
+  <div class="card">
+    <div class="card-title" style="color:#6c5ce7">Order Volume Timeline <span class="count" id="hourly-count">0 events</span></div>
+    <div class="timeline" id="hourly-timeline"></div>
+    <div class="timeline-labels" id="hourly-labels"></div>
+  </div>
+
+  <!-- Top Customers -->
+  <div class="card">
+    <div class="card-title" style="color:#74b9ff">Top Customers <span class="count" id="customer-count">0 customers</span></div>
+    <div class="customer-list" id="customer-list"></div>
+  </div>
+</div>
+
+<div class="controls">
+  <button class="btn btn-place" onclick="placeOrder()">Place Order</button>
+  <button class="btn btn-advance" onclick="advanceRandom()">Advance Order</button>
+  <button class="btn btn-burst" onclick="burstOrders()">Burst: 20 Orders</button>
+  <button class="btn btn-rebuild" onclick="rebuildProjection()" id="btn-rebuild">Rebuild Projections</button>
+  <button class="btn btn-new" onclick="addNewProjection()">+ New Projection</button>
+</div>
+
+<div class="rebuild-overlay" id="rebuild-overlay">
+  <div class="rebuild-text" id="rebuild-text">Rebuilding projections...</div>
+  <div class="rebuild-progress"><div class="rebuild-bar" id="rebuild-bar"></div></div>
+</div>
+
+<div class="note">
+  <strong>Key insight:</strong> All four cards above are built from the <em>same</em> event stream.
+  Each projection processes events independently and maintains its own optimized data structure.
+  Click "Rebuild Projections" to clear all views and replay from the event log. Click "+ New Projection"
+  to see how a brand new view (Top Customers) can be built retroactively from historical events.
+</div>
+
+<script>
+// -- Data model ----------------------------------------------------------
+let globalPos = 0;
+let eventLog = [];
+let orderCounter = 0;
+let streams = {};
+let showCustomers = false;
+
+// Projection state
+let statusCounts = {};  // status -> count
+let restaurantData = {};  // id -> { orders, revenue }
+let hourlyData = {};  // minute-bucket -> { orders, revenue }
+let customerData = {};  // id -> { orders, spent }
+let orderStates = {};  // orderId -> current status
+
+const STATUS_COLORS = {
+  placed: '#4ecdc4', confirmed: '#74b9ff', preparing: '#fd79a8',
+  picked_up: '#ffd93d', delivered: '#55efc4', cancelled: '#ff6b6b'
+};
+const RESTAURANTS = ['Mario\'s', 'Sakura', 'El Fuego', 'Spice Route', 'Thai Palace', 'Burger Barn', 'Dragon Wok', 'Seoul Kitchen'];
+const CUSTOMERS = ['alice', 'bob', 'carol', 'dave', 'eve', 'frank', 'grace', 'hank', 'ivy', 'jack'];
+
+const LIFECYCLE = [
+  { type: 'order_placed', label: 'Placed', cls: 'placed', status: 'placed' },
+  { type: 'order_confirmed', label: 'Confirmed', cls: 'confirmed', status: 'confirmed' },
+  { type: 'kitchen_started', label: 'Preparing', cls: 'kitchen', status: 'preparing' },
+  { type: 'order_picked_up', label: 'PickedUp', cls: 'picked_up', status: 'picked_up' },
+  { type: 'order_delivered', label: 'Delivered', cls: 'delivered', status: 'delivered' },
+];
+
+function randChoice(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+function randInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+
+// -- Event store ---------------------------------------------------------
+function appendEvent(streamId, step, payload) {
+  globalPos++;
+  const s = streams[streamId];
+  s.version++;
+  const event = {
+    pos: globalPos, streamId, version: s.version,
+    type: step.type, label: step.label, cls: step.cls,
+    status: step.status, payload: payload || {},
+    ts: new Date()
+  };
+  eventLog.push(event);
+  s.events.push(event);
+  return event;
+}
+
+// -- Projection processing -----------------------------------------------
+function projectEvent(event) {
+  const oldStatus = orderStates[event.streamId];
+
+  // OrdersByStatus
+  if (event.status) {
+    if (oldStatus && statusCounts[oldStatus] > 0) {
+      statusCounts[oldStatus]--;
+    }
+    statusCounts[event.status] = (statusCounts[event.status] || 0) + 1;
+    orderStates[event.streamId] = event.status;
+  }
+
+  // RestaurantDashboard (only on placed)
+  if (event.type === 'order_placed' && event.payload.restaurant) {
+    const r = event.payload.restaurant;
+    if (!restaurantData[r]) restaurantData[r] = { orders: 0, revenue: 0 };
+    restaurantData[r].orders++;
+    restaurantData[r].revenue += event.payload.total || 0;
+  }
+
+  // HourlyVolume
+  if (event.type === 'order_placed') {
+    const min = event.ts.getMinutes();
+    const bucket = String(min).padStart(2, '0');
+    if (!hourlyData[bucket]) hourlyData[bucket] = { orders: 0, revenue: 0 };
+    hourlyData[bucket].orders++;
+    hourlyData[bucket].revenue += event.payload.total || 0;
+  }
+
+  // TopCustomers
+  if (showCustomers && event.type === 'order_placed' && event.payload.customer) {
+    const c = event.payload.customer;
+    if (!customerData[c]) customerData[c] = { orders: 0, spent: 0 };
+    customerData[c].orders++;
+    customerData[c].spent += event.payload.total || 0;
+  }
+}
+
+// -- UI rendering --------------------------------------------------------
+function addStreamBubble(event) {
+  const el = document.getElementById('event-stream');
+  const bubble = document.createElement('div');
+  bubble.className = 'stream-event ev-' + event.cls;
+  bubble.textContent = `#${event.pos} ${event.label} ${event.streamId}`;
+  el.appendChild(bubble);
+  el.scrollLeft = el.scrollWidth;
+}
+
+function renderStatusPie() {
+  const total = Object.values(statusCounts).reduce((a, b) => a + b, 0);
+  if (total === 0) {
+    document.getElementById('status-pie').style.background = '#1a1a2a';
+    document.getElementById('status-legend').innerHTML = '';
+    document.getElementById('status-count').textContent = '0 events';
+    return;
+  }
+
+  let gradParts = [];
+  let cumPct = 0;
+  const entries = Object.entries(statusCounts).filter(([,v]) => v > 0).sort((a,b) => b[1] - a[1]);
+  let legendHTML = '';
+
+  for (const [status, count] of entries) {
+    const pct = (count / total) * 100;
+    const color = STATUS_COLORS[status] || '#666';
+    gradParts.push(`${color} ${cumPct}% ${cumPct + pct}%`);
+    cumPct += pct;
+    legendHTML += `<div class="pie-legend-item"><div class="pie-legend-swatch" style="background:${color}"></div>${status}: ${count}</div>`;
+  }
+
+  document.getElementById('status-pie').style.background = `conic-gradient(${gradParts.join(', ')})`;
+  document.getElementById('status-legend').innerHTML = legendHTML;
+  document.getElementById('status-count').textContent = `${total} orders`;
+}
+
+function renderRestaurantBars() {
+  const entries = Object.entries(restaurantData).sort((a, b) => b[1].revenue - a[1].revenue).slice(0, 6);
+  const maxRev = entries.length ? Math.max(...entries.map(e => e[1].revenue)) : 1;
+  const container = document.getElementById('restaurant-bars');
+  const colors = ['#fd79a8', '#e17055', '#fab1a0', '#ff7675', '#d63031', '#b2bec3'];
+
+  let html = '';
+  entries.forEach(([name, data], i) => {
+    const pct = (data.revenue / maxRev) * 100;
+    const color = colors[i % colors.length];
+    html += `<div class="bar-row">
+      <div class="bar-label">${name}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${color}"></div></div>
+      <div class="bar-value">$${(data.revenue / 100).toFixed(0)} (${data.orders})</div>
+    </div>`;
+  });
+
+  container.innerHTML = html;
+  document.getElementById('restaurant-count').textContent = `${Object.keys(restaurantData).length} restaurants`;
+}
+
+function renderTimeline() {
+  const buckets = Object.entries(hourlyData).sort((a, b) => a[0].localeCompare(b[0]));
+  if (!buckets.length) {
+    document.getElementById('hourly-timeline').innerHTML = '';
+    document.getElementById('hourly-labels').innerHTML = '';
+    document.getElementById('hourly-count').textContent = '0 events';
+    return;
+  }
+
+  const maxOrders = Math.max(...buckets.map(b => b[1].orders));
+  let barsHTML = '';
+  let labelsHTML = '';
+  let totalOrders = 0;
+
+  for (const [bucket, data] of buckets) {
+    const pct = (data.orders / maxOrders) * 100;
+    totalOrders += data.orders;
+    barsHTML += `<div class="timeline-bar" style="height:${Math.max(pct, 3)}%"><div class="tip">:${bucket} - ${data.orders} orders, $${(data.revenue / 100).toFixed(0)}</div></div>`;
+    labelsHTML += `<span>:${bucket}</span>`;
+  }
+
+  document.getElementById('hourly-timeline').innerHTML = barsHTML;
+  document.getElementById('hourly-labels').innerHTML = labelsHTML;
+  document.getElementById('hourly-count').textContent = `${totalOrders} orders`;
+}
+
+function renderCustomers() {
+  const container = document.getElementById('customer-list');
+  if (!showCustomers) {
+    container.innerHTML = '<div style="color:#555;font-size:0.65rem;padding:1rem;text-align:center">Click "+ New Projection" to build this view from historical events</div>';
+    document.getElementById('customer-count').textContent = 'not built yet';
+    return;
+  }
+
+  const entries = Object.entries(customerData).sort((a, b) => b[1].spent - a[1].spent).slice(0, 8);
+  let html = '';
+  for (const [id, data] of entries) {
+    html += `<div class="customer-row"><span class="id">${id}</span><span>${data.orders} orders</span><span class="amount">$${(data.spent / 100).toFixed(2)}</span></div>`;
+  }
+  container.innerHTML = html || '<div style="color:#555;font-size:0.65rem">No data yet</div>';
+  document.getElementById('customer-count').textContent = `${Object.keys(customerData).length} customers`;
+}
+
+function renderAll() {
+  renderStatusPie();
+  renderRestaurantBars();
+  renderTimeline();
+  renderCustomers();
+  document.getElementById('m-events').textContent = eventLog.length;
+  document.getElementById('m-orders').textContent = Object.keys(streams).length;
+  document.getElementById('m-lag').textContent = '0ms';
+}
+
+// -- Actions -------------------------------------------------------------
+function placeOrder() {
+  orderCounter++;
+  const id = 'ORD-' + String(orderCounter).padStart(3, '0');
+  streams[id] = { events: [], version: 0 };
+
+  const payload = {
+    restaurant: randChoice(RESTAURANTS),
+    customer: randChoice(CUSTOMERS) + '-' + randInt(1, 50),
+    total: randInt(800, 4000),
+  };
+
+  const event = appendEvent(id, LIFECYCLE[0], payload);
+  projectEvent(event);
+  addStreamBubble(event);
+  renderAll();
+}
+
+function advanceRandom() {
+  const advanceable = Object.entries(streams).filter(([_, s]) => s.events.length > 0 && s.events.length < LIFECYCLE.length);
+  if (!advanceable.length) return;
+
+  const [id, stream] = advanceable[Math.floor(Math.random() * advanceable.length)];
+  const nextStep = LIFECYCLE[stream.events.length];
+  const event = appendEvent(id, nextStep, stream.events[0].payload);
+  projectEvent(event);
+  addStreamBubble(event);
+  renderAll();
+}
+
+function burstOrders() {
+  for (let i = 0; i < 20; i++) {
+    setTimeout(() => {
+      placeOrder();
+      if (i > 3 && Math.random() > 0.4) setTimeout(() => advanceRandom(), 20);
+    }, i * 60);
+  }
+}
+
+async function rebuildProjection() {
+  const overlay = document.getElementById('rebuild-overlay');
+  const bar = document.getElementById('rebuild-bar');
+  const text = document.getElementById('rebuild-text');
+
+  overlay.classList.add('active');
+  bar.style.width = '0%';
+
+  // Clear all projection state
+  statusCounts = {};
+  restaurantData = {};
+  hourlyData = {};
+  customerData = {};
+  orderStates = {};
+
+  renderAll();
+  text.textContent = `Rebuilding from ${eventLog.length} events...`;
+
+  // Replay all events
+  for (let i = 0; i < eventLog.length; i++) {
+    projectEvent(eventLog[i]);
+    const pct = ((i + 1) / eventLog.length) * 100;
+    bar.style.width = pct + '%';
+    if (i % 5 === 0) {
+      text.textContent = `Replaying event ${i + 1} / ${eventLog.length}`;
+      renderAll();
+      await new Promise(r => setTimeout(r, eventLog.length > 100 ? 5 : 20));
+    }
+  }
+
+  renderAll();
+  text.textContent = `Rebuild complete: ${eventLog.length} events replayed into ${showCustomers ? 4 : 3} projections`;
+
+  setTimeout(() => overlay.classList.remove('active'), 1200);
+}
+
+async function addNewProjection() {
+  if (showCustomers) return;
+  showCustomers = true;
+  document.getElementById('m-projections').textContent = '4';
+
+  const overlay = document.getElementById('rebuild-overlay');
+  const bar = document.getElementById('rebuild-bar');
+  const text = document.getElementById('rebuild-text');
+
+  overlay.classList.add('active');
+  bar.style.width = '0%';
+  text.textContent = `Building "Top Customers" from ${eventLog.length} historical events...`;
+
+  // Replay only for the new projection
+  for (let i = 0; i < eventLog.length; i++) {
+    const ev = eventLog[i];
+    if (ev.type === 'order_placed' && ev.payload.customer) {
+      const c = ev.payload.customer;
+      if (!customerData[c]) customerData[c] = { orders: 0, spent: 0 };
+      customerData[c].orders++;
+      customerData[c].spent += ev.payload.total || 0;
+    }
+    const pct = ((i + 1) / eventLog.length) * 100;
+    bar.style.width = pct + '%';
+    if (i % 5 === 0) {
+      text.textContent = `Replaying event ${i + 1} / ${eventLog.length} into Top Customers`;
+      renderCustomers();
+      await new Promise(r => setTimeout(r, eventLog.length > 100 ? 5 : 20));
+    }
+  }
+
+  renderCustomers();
+  text.textContent = `New projection built: ${Object.keys(customerData).length} customers from ${eventLog.length} events. No migration needed.`;
+
+  setTimeout(() => overlay.classList.remove('active'), 1500);
+}
+
+// -- Init ----------------------------------------------------------------
+renderAll();
+</script>
+</body>
+</html>
