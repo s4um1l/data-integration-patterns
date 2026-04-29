@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ch01: Naive Dual Writes — Live Benchmark</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'SF Mono', 'Fira Code', monospace; background: #0a0a0f; color: #e0e0e0; min-height: 100vh; padding: 2rem; }
+  h1 { text-align: center; color: #ff6b6b; margin-bottom: 0.25rem; font-size: 1.4rem; }
+  .subtitle { text-align: center; color: #888; margin-bottom: 2rem; font-size: 0.85rem; }
+
+  .dashboard { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; max-width: 900px; margin: 0 auto 2rem; }
+  .metric { background: #111122; border: 1px solid #222; border-radius: 8px; padding: 1rem; text-align: center; }
+  .metric .label { font-size: 0.7rem; color: #888; text-transform: uppercase; letter-spacing: 1px; }
+  .metric .value { font-size: 2rem; font-weight: bold; margin: 0.25rem 0; }
+  .metric .detail { font-size: 0.75rem; color: #666; }
+  .green .value { color: #4ecdc4; }
+  .red .value { color: #ff6b6b; }
+  .yellow .value { color: #ffd93d; }
+  .blue .value { color: #74b9ff; }
+
+  .flow-area { max-width: 900px; margin: 0 auto 2rem; }
+  .flow-header { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.5rem; margin-bottom: 0.5rem; text-align: center; }
+  .flow-header span { font-size: 0.8rem; color: #888; padding: 0.5rem; background: #111; border-radius: 4px; }
+
+  .order-stream { max-height: 400px; overflow-y: auto; border: 1px solid #222; border-radius: 8px; background: #080810; }
+  .order-row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.5rem; padding: 0.3rem 0.75rem; border-bottom: 1px solid #111; font-size: 0.8rem; transition: background 0.3s; }
+  .order-row:hover { background: #151525; }
+  .order-row .cell { display: flex; align-items: center; gap: 0.5rem; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .dot.ok { background: #4ecdc4; }
+  .dot.fail { background: #ff6b6b; }
+  .dot.pending { background: #333; }
+
+  .controls { text-align: center; margin: 1.5rem 0; }
+  .btn { padding: 0.6rem 2rem; background: #ff6b6b; color: #0a0a0f; border: none; border-radius: 6px; cursor: pointer; font-family: inherit; font-size: 0.9rem; font-weight: bold; margin: 0 0.5rem; }
+  .btn:hover { background: #ff5252; }
+  .btn.secondary { background: #333; color: #ccc; }
+  .btn.secondary:hover { background: #444; }
+  .btn:disabled { opacity: 0.4; cursor: default; }
+
+  .bar-chart { max-width: 900px; margin: 2rem auto; }
+  .bar-row { display: flex; align-items: center; margin: 0.5rem 0; }
+  .bar-label { width: 120px; font-size: 0.8rem; color: #888; text-align: right; padding-right: 1rem; }
+  .bar-track { flex: 1; height: 24px; background: #111; border-radius: 4px; overflow: hidden; position: relative; }
+  .bar-fill { height: 100%; border-radius: 4px; transition: width 0.3s; display: flex; align-items: center; padding-left: 0.5rem; font-size: 0.7rem; font-weight: bold; }
+  .bar-fill.green { background: #2d6a5a; color: #4ecdc4; }
+  .bar-fill.red { background: #6a2d2d; color: #ff6b6b; }
+</style>
+</head>
+<body>
+
+<h1>Chapter 01: Naive Dual Writes</h1>
+<p class="subtitle">1000 orders &middot; 5% failure rate &middot; 3 consumers</p>
+
+<div class="dashboard">
+  <div class="metric green" id="m-consistent">
+    <div class="label">Consistent</div>
+    <div class="value" id="v-consistent">—</div>
+    <div class="detail">orders OK across all consumers</div>
+  </div>
+  <div class="metric red" id="m-lost">
+    <div class="label">Lost Events</div>
+    <div class="value" id="v-lost">—</div>
+    <div class="detail">in DB but not in broker</div>
+  </div>
+  <div class="metric yellow" id="m-ghost">
+    <div class="label">Ghost Events</div>
+    <div class="value" id="v-ghost">—</div>
+    <div class="detail">in broker but not in DB</div>
+  </div>
+  <div class="metric blue" id="m-latency">
+    <div class="label">p50 Latency</div>
+    <div class="value" id="v-latency">—</div>
+    <div class="detail">end-to-end (ms)</div>
+  </div>
+</div>
+
+<div class="controls">
+  <button class="btn" id="btn-run" onclick="runSimulation()">▶ Run Benchmark</button>
+  <button class="btn secondary" id="btn-reset" onclick="resetAll()">Reset</button>
+</div>
+
+<div class="flow-area">
+  <div class="flow-header">
+    <span>Order ID</span>
+    <span>Database</span>
+    <span>Broker → Consumers</span>
+  </div>
+  <div class="order-stream" id="order-stream"></div>
+</div>
+
+<div class="bar-chart">
+  <div class="bar-row">
+    <div class="bar-label">Consistent</div>
+    <div class="bar-track"><div class="bar-fill green" id="bar-ok" style="width: 0%"></div></div>
+  </div>
+  <div class="bar-row">
+    <div class="bar-label">Lost</div>
+    <div class="bar-track"><div class="bar-fill red" id="bar-lost" style="width: 0%"></div></div>
+  </div>
+</div>
+
+<script>
+const TOTAL = 1000;
+const FAILURE_RATE = 0.05;
+let running = false;
+
+function resetAll() {
+  document.getElementById('order-stream').innerHTML = '';
+  ['v-consistent','v-lost','v-ghost','v-latency'].forEach(id => {
+    document.getElementById(id).textContent = '—';
+  });
+  document.getElementById('bar-ok').style.width = '0%';
+  document.getElementById('bar-ok').textContent = '';
+  document.getElementById('bar-lost').style.width = '0%';
+  document.getElementById('bar-lost').textContent = '';
+  running = false;
+  document.getElementById('btn-run').disabled = false;
+}
+
+async function runSimulation() {
+  if (running) return;
+  running = true;
+  document.getElementById('btn-run').disabled = true;
+  resetAll();
+
+  const stream = document.getElementById('order-stream');
+  let consistent = 0, lost = 0, ghost = 0, total = 0;
+  const latencies = [];
+  const BATCH = 20;
+
+  for (let batch = 0; batch < TOTAL / BATCH; batch++) {
+    for (let i = 0; i < BATCH; i++) {
+      total++;
+      const orderId = 'ORD-' + String(total).padStart(4, '0');
+      const dbOk = true; // DB always succeeds in naive approach
+      const crashBetween = Math.random() < FAILURE_RATE;
+      const brokerOk = !crashBetween;
+
+      const row = document.createElement('div');
+      row.className = 'order-row';
+
+      const lat = brokerOk ? (Math.random() * 2 + 0.1).toFixed(1) : '—';
+      if (brokerOk) latencies.push(parseFloat(lat));
+
+      row.innerHTML = `
+        <div class="cell"><span class="dot ${dbOk ? 'ok' : 'fail'}"></span>${orderId}</div>
+        <div class="cell"><span class="dot ok"></span>saved</div>
+        <div class="cell"><span class="dot ${brokerOk ? 'ok' : 'fail'}"></span>${brokerOk ? 'delivered (' + lat + 'ms)' : '💥 LOST'}</div>
+      `;
+      stream.appendChild(row);
+
+      if (brokerOk) consistent++;
+      else lost++;
+    }
+
+    stream.scrollTop = stream.scrollHeight;
+
+    // Update metrics
+    const pct = (consistent / total * 100).toFixed(1);
+    document.getElementById('v-consistent').textContent = pct + '%';
+    document.getElementById('v-lost').textContent = lost;
+    document.getElementById('v-ghost').textContent = ghost;
+
+    latencies.sort((a, b) => a - b);
+    const p50 = latencies.length > 0 ? latencies[Math.floor(latencies.length * 0.5)].toFixed(1) : '—';
+    document.getElementById('v-latency').textContent = p50;
+
+    const okPct = (consistent / total * 100);
+    const lostPct = (lost / total * 100);
+    document.getElementById('bar-ok').style.width = okPct + '%';
+    document.getElementById('bar-ok').textContent = okPct.toFixed(1) + '%';
+    document.getElementById('bar-lost').style.width = Math.max(lostPct, 1) + '%';
+    document.getElementById('bar-lost').textContent = lostPct.toFixed(1) + '%';
+
+    await new Promise(r => setTimeout(r, 30));
+  }
+  document.getElementById('btn-run').disabled = false;
+  running = false;
+}
+</script>
+</body>
+</html>
