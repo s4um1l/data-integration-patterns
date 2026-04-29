@@ -1,0 +1,39 @@
+[project]
+name = "data-integration-patterns"
+version = "0.1.0"
+description = "Learn data integration patterns through a FoodDash delivery case study"
+requires-python = ">=3.12"
+readme = "README.md"
+dependencies = [
+    "aiosqlite>=0.20.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = [
+    "fooddash",
+    "ch00_dual_write_problem",
+    "ch01_naive_dual_writes",
+    "ch02_transactional_outbox",
+    "ch03_polling_publisher",
+    "ch04_log_based_cdc",
+    "ch05_event_sourcing",
+    "ch06_cqrs",
+    "ch07_materialized_views",
+    "ch08_idempotent_consumers",
+    "ch09_saga_pattern",
+    "ch10_stream_processing",
+    "ch11_synthesis",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
